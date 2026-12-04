@@ -82,7 +82,7 @@ def prepareReducedFileBaseName(fileNameList):
                 base_name2, _ = os.path.splitext(fileNameList[-1])
                 matched2 = re.search(r"(_\d+)$", base_name2)
                 suffix2 = matched2.group(0)
-                fileNameSave = "_".join([prefix, "reduced_from" + suffix, "to" + suffix2])
+                fileNameSave = "_".join([prefix, "from" + suffix, "to" + suffix2,'reduced'])
             except Exception:
                 nfiles = len(fileNameList)
                 fileNameSave = "_".join([base_name, str(nfiles), "files_reduced"])
