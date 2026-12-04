@@ -329,3 +329,11 @@ readout_plotter.plot_channels_raw()
 hit_plotter.plot_channels_raw()
 
 
+
+coordinates = eventsArray[["coordinate0", "coordinate1"]].copy()
+
+valid_coordinates = coordinates[np.isfinite(coordinates['coordinate0']) & np.isfinite(coordinates['coordinate1'])]
+   
+print(f"2D events: {len(valid_coordinates)}")
+
+
