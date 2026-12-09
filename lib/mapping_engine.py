@@ -397,6 +397,23 @@ class MGMapper(DetectorMapper):
     MG_SWAP_IT == 0  (production: new penthouse PCB + new ebox PCB):
         Wires  : index = 119 - (channel + 64 * asic)
         Grids  : index = channel - 10 + 44 * asic
+        
+        ###############################################################################
+        ###############################################################################
+        ###############################################################################
+        # in case you need the math .... 
+       
+        wire = 119 - (channelW + 64 * asic)
+         
+        grid = channelG - 10 + 44 * asic
+
+        channelW = 119 - wire - 64 * asic
+         
+        channelG = grid + 10 - 44 * asic
+        
+        ###############################################################################
+        ###############################################################################
+        ###############################################################################
 
     MG_SWAP_IT == 1  (transitional: old penthouse + new interface PCB):
         Wires  : np.select over 4 conditions (preserved verbatim from legacy)
