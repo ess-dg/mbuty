@@ -345,8 +345,6 @@ class MGReadoutsPlotter(BaseReadoutsPlotter):
         plothtch.fig.suptitle('ADC vs CH')
         ax_e = self.axis_set.ax_energy
         m = self.matrix
-        
-        print(self.xbins)
 
         for k, uid in enumerate(self.unit_ids):
             selW, selG = self.select_hybrid_from_unit_id(uid)
