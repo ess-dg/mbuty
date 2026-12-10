@@ -200,9 +200,9 @@ class MBReadoutsPlotter(BaseReadoutsPlotter):
                 histoch1, _, _ = self.hist.hist2d(ax_e.centers, m['adc'][sel & asic1], self.xbins, m['channel'][sel & asic1])
 
             plothtch.ax[0][k].imshow(histoch0, aspect='auto', norm=norm_colors, interpolation='none',
-                                      extent=[ax_e.start, ax_e.stop, self.xbins[0], self.xbins[-1]], origin='lower', cmap='jet')
+                                      extent=[ax_e.start, ax_e.stop, self.xbins[0]-0.5, self.xbins[-1]+0.5], origin='lower', cmap='jet')
             plothtch.ax[1][k].imshow(histoch1, aspect='auto', norm=norm_colors, interpolation='none',
-                                      extent=[ax_e.start, ax_e.stop, self.xbins[0], self.xbins[-1]], origin='lower', cmap='jet')
+                                      extent=[ax_e.start, ax_e.stop, self.xbins[0]-0.5, self.xbins[-1]+0.5], origin='lower', cmap='jet')
 
             plothtch.ax[0][k].set_xlabel('ADC')
             plothtch.ax[1][k].set_xlabel('ADC')
@@ -345,6 +345,8 @@ class MGReadoutsPlotter(BaseReadoutsPlotter):
         plothtch.fig.suptitle('ADC vs CH')
         ax_e = self.axis_set.ax_energy
         m = self.matrix
+        
+        print(self.xbins)
 
         for k, uid in enumerate(self.unit_ids):
             selW, selG = self.select_hybrid_from_unit_id(uid)
@@ -361,13 +363,13 @@ class MGReadoutsPlotter(BaseReadoutsPlotter):
             histoch3, _, _ = self.hist.hist2d(ax_e.centers, m['adc'][selG & asic1], self.xbins, m['channel'][selG & asic1])
 
             plothtch.ax[1][k].imshow(histoch0, aspect='auto', norm=norm_colors, interpolation='none',
-                                      extent=[ax_e.start, ax_e.stop, self.xbins[0], self.xbins[-1]], origin='lower', cmap='jet')
+                                      extent=[ax_e.start, ax_e.stop, self.xbins[0]-0.5, self.xbins[-1]+0.5], origin='lower', cmap='jet')
             plothtch.ax[0][k].imshow(histoch1, aspect='auto', norm=norm_colors, interpolation='none',
-                                      extent=[ax_e.start, ax_e.stop, self.xbins[0], self.xbins[-1]], origin='lower', cmap='jet')
+                                      extent=[ax_e.start, ax_e.stop, self.xbins[0]-0.5, self.xbins[-1]+0.5], origin='lower', cmap='jet')
             plothtch.ax[3][k].imshow(histoch2, aspect='auto', norm=norm_colors, interpolation='none',
-                                      extent=[ax_e.start, ax_e.stop, self.xbins[0], self.xbins[-1]], origin='lower', cmap='jet')
+                                      extent=[ax_e.start, ax_e.stop, self.xbins[0]-0.5, self.xbins[-1]+0.5], origin='lower', cmap='jet')
             plothtch.ax[2][k].imshow(histoch3, aspect='auto', norm=norm_colors, interpolation='none',
-                                      extent=[ax_e.start, ax_e.stop, self.xbins[0], self.xbins[-1]], origin='lower', cmap='jet')
+                                      extent=[ax_e.start, ax_e.stop, self.xbins[0]-0.5, self.xbins[-1]+0.5], origin='lower', cmap='jet')
 
             plothtch.ax[0][k].set_xlabel('ADC')
             plothtch.ax[1][k].set_xlabel('ADC')
@@ -537,7 +539,7 @@ class SKADIReadoutsPlotter(BaseReadoutsPlotter):
 
             plothtch.ax[0][k].imshow(
                 histoch, aspect='auto', norm=norm_colors, interpolation='none',
-                extent=[ax_e.start, ax_e.stop, self.xbins[0], self.xbins[-1]],
+                extent=[ax_e.start, ax_e.stop, self.xbins[0]-0.5, self.xbins[-1]+0.5],
                 origin='lower', cmap='jet',
             )
             plothtch.ax[0][k].set_xlabel('ADC')
@@ -691,9 +693,9 @@ class NMXReadoutsPlotter(BaseReadoutsPlotter):
                 histochY, _, _ = self.hist.hist2d(ax_e.centers, m['adc'][selY], self.xbins, m['channel'][selY])
 
             plothtch.ax[0][k].imshow(histochX, aspect='auto', norm=norm_colors, interpolation='none',
-                                      extent=[ax_e.start, ax_e.stop, self.xbins[0], self.xbins[-1]], origin='lower', cmap='jet')
+                                      extent=[ax_e.start, ax_e.stop, self.xbins[0]-0.5, self.xbins[-1]+0.5], origin='lower', cmap='jet')
             plothtch.ax[1][k].imshow(histochY, aspect='auto', norm=norm_colors, interpolation='none',
-                                      extent=[ax_e.start, ax_e.stop, self.xbins[0], self.xbins[-1]], origin='lower', cmap='jet')
+                                      extent=[ax_e.start, ax_e.stop, self.xbins[0]-0.5, self.xbins[-1]+0.5], origin='lower', cmap='jet')
 
             plothtch.ax[0][k].set_title(self._column_label(uid, slot, asic, 'X'), fontsize=6, rotation=90)
             plothtch.ax[0][k].set_xlabel('ADC')
