@@ -44,11 +44,9 @@ from matplotlib.figure import Figure
 # lives centrally in GUI/theme.py rather than here.
 from GUI.theme import ThemedNavigationToolbar
 
-
 # --------------------------------------------------------------------------
 # Data source interface — implemented by the real pipeline, not by this file
 # --------------------------------------------------------------------------
-
 
 ###############################################################################
 ###############################################################################
