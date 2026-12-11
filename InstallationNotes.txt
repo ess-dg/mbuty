@@ -128,6 +128,7 @@ NOTE: sometimes even if Wireshark is installed shark is not, so run:
 >> sudo apt update
 >> y
 
+>> sudo apt-get install tshark 
 
 it should go in /usr/bin/ or usr/sbin/
 
