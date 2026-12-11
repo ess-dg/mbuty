@@ -149,6 +149,7 @@ And
 >> newgrp wireshark
 
 Now you should be able to record pcaps. 
+NOTE: in Linux (IPC on site) you must log out and log in again for this to take effect in all terminals.
 
 _______
 NOTE 3: 
