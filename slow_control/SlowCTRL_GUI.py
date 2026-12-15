@@ -147,11 +147,21 @@ ui_config = {
     # -------------------------------------------------------------------------
     "section_2": {
         "subtitle.sec2": {"type": "subheading", "label": "IOC service"},
+        # "ioc_service": {
+        #     "label": "IOC service",
+        #     "type": "entry",
+        #     "default": "ioc-ESTIA-DtCmn_SC-IOC-002.service",
+        # },
         "ioc_service": {
             "label": "IOC service",
-            "type": "entry",
+            "type": "dropdown",
+            "editable": True,
+            "options": [
+                "ioc-ESTIA-DtCmn_SC-IOC-002.service",
+                "ioc-FREIA_SC-IOC-001.service",
+            ],
             "default": "ioc-ESTIA-DtCmn_SC-IOC-002.service",
-        },
+        },   
         "sep_3": {
             "type": "spacer",
         },

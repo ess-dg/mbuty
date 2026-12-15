@@ -251,4 +251,8 @@ For changing default values in the GUI when it opens -> change values in GUI/gui
 
 -----
 --------------------------------------------------
+RMM notes:
+
+IP RMM for slow control 192.168.50.2 and server 192.168.50.1
+IP 100Gbit can be found https://confluence.ess.eu/spaces/ECDC/pages/396791870/Production+Environment+Site+Infrastructure#ProductionEnvironment(SiteInfrastructure)-Production(site)EFUservers for site 
 
