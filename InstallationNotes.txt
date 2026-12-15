@@ -207,6 +207,9 @@ NOTE 6:
 The IOC manager allows to start, stop, status an IOC service like ioc-ESTIA-DtCmn_SC-IOC-002.service. 
 It is needed if the slow control clashes with epics and cannot be both up at the same time. 
 
+To discover the name of the IOC on a terminal start typing: sudo systemctl status ioc-... and tab completion will show the services available. 
+Or sudo systemctl status will show the tree of services. 
+
 _______
 NOTE 7:
 Run 
