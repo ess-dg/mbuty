@@ -15,7 +15,7 @@ import time
 import ipaddress
  
 import numpy as np
-import pcapng as pg  # python-pcapng
+import pcapy
 
 # =============================================================================
 # RUNTIME PATH BOOTSTRAP (Ensures absolute imports always work)
@@ -997,9 +997,6 @@ class PcapngFileReader(BaseReader):
 
         print('allocating memory...', end='')
 
-        ff      = open(self.file_path, 'rb')
-        scanner = pg.FileScanner(ff)
-
         packet_sizes        = []
         header_resolved     = False
         max_ess_for_quick   = 1
@@ -1009,23 +1006,14 @@ class PcapngFileReader(BaseReader):
         self._scan_last_packet_data = None
         self._scan_last_index_ess   = None
 
+        packets = self._fetch_packets()
         try:
-            for block in scanner:
+            for packet_data, packet_size in packets:
 
                 self._counter_packets += 1
                 if self._counter_packets == 4 or self._counter_packets % 5000 == 0:
                     print('.', end='')
 
-                try:
-                    packet_size = block.packet_len
-                    packet_data = block.packet_data
-                except Exception:
-                    self._dprint(
-                        f'--> other packet found No. '
-                        f'{self._counter_packets - self._counter_candidate_packets}'
-                    )
-                    continue
-                
                 self._counter_candidate_packets += 1
                 index_ess = self.locate_ess_cookie(packet_data)
                 if index_ess == -1:
@@ -1052,8 +1040,8 @@ class PcapngFileReader(BaseReader):
             raise SkipFileError(
                 f"{e} (probably file is still being written to / not closed)"
             ) from e
-
-        ff.close()
+        finally:
+            packets.close()
 
         if self.pcap_loading_method == 'allocate':
             sizes_arr      = np.array(packet_sizes, dtype='int64')
@@ -1165,25 +1153,18 @@ class PcapngFileReader(BaseReader):
     
     def _fetch_packets(self):
         """
-        Generator: opens the pcapng file and yields (packet_data, packet_length)
-        for every block. Handles network layer IP extraction as a side effect.
-        Consumed by BaseReader._read_packets().
+        Open the capture and yield each packet with its original length.
+        Used by the pre-scan and BaseReader._read_packets().
         """
-        ff      = open(self.file_path, 'rb')
-        scanner = pg.FileScanner(ff)
-
+        capture = pcapy.open_offline(self.file_path)
         try:
-            for block in scanner:
-                try:
-                    packet_length = np.int64(block.packet_len)
-                    packet_data   = block.packet_data
-                except Exception:
-                    self._dprint('--> other packet found')
-                    continue
-                
-                yield packet_data, packet_length
+            while True:
+                header, packet_data = capture.next()
+                if header is None:
+                    return
+                yield packet_data, np.int64(header.getlen())
         finally:
-            ff.close()
+            capture.close()
 
     def _run_warnings_and_checks(self) -> None:
         """
