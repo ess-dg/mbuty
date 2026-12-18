@@ -33,13 +33,13 @@ def checkPackagePcap():
 
     normalizedInstalled = _getInstalledPackages()
 
-    required = {'python-pcapng'}
+    required = {'pcapy-ng'}
     normalizedRequired = {name.lower().replace('_', '-') for name in required}
 
     missing = normalizedRequired - normalizedInstalled
 
     if missing:
-        print('\n \033[1;31mpython-pcapng package missing, install with command: pip install python-pcapng\033[1;37m\n')
+        print('\n \033[1;31mpcapy-ng package missing, install with command: pip install pcapy-ng\033[1;37m\n')
         print(' ---> Exiting ... \n')
         print('------------------------------------------------------------- \n')
         time.sleep(2)

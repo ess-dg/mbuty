@@ -3,7 +3,7 @@
 VMM Slow-Control ADC Parser v2 (Fixed & Optimized)
 Enhanced parser that tracks VMM configuration to determine measurement types.
 Parses both WRITE packets (configuration) and READ replies (ADC data) 
-using robust python-pcapng block scanning.
+using pcapy packet scanning.
 """
 
 import struct
@@ -13,7 +13,7 @@ from collections import defaultdict
 import json
 from dataclasses import dataclass, field, asdict
 from datetime import datetime
-import pcapng as pg  # python-pcapng
+import pcapy
 import numpy as np
 
 @dataclass
@@ -75,7 +75,7 @@ class VMMSlowControlParserV2:
     
     def parse_pcap(self, pcap_file: str) -> List[ADCReading]:
         """
-        Parse PCAP file using python-pcapng FileScanner in a single pass,
+        Parse PCAP/PCAPNG file using pcapy in a single pass,
         processing packets in file order. Config state (VMMConfig) is updated
         as WRITE packets are encountered, and READ replies are decoded using
         whatever config is current AT THAT POINT in the stream.
@@ -85,13 +85,12 @@ class VMMSlowControlParserV2:
 
         print(f"Reading {pcap_file}...")
         
-        with open(pcap_file, 'rb') as f:
-            scanner = pg.FileScanner(f)
-            for block in scanner:
-                try:
-                    packet_data = block.packet_data
-                except AttributeError:
-                    continue
+        capture = pcapy.open_offline(pcap_file)
+        try:
+            while True:
+                header, packet_data = capture.next()
+                if header is None:
+                    break
 
                 idx = packet_data.find(b'\xe5\x5c')
                 if idx == -1 or (len(packet_data) - idx) < 4:
@@ -121,6 +120,8 @@ class VMMSlowControlParserV2:
                                 if reading:
                                     self.adc_readings.append(reading)
                                     self.packet_index += 1
+        finally:
+            capture.close()
 
         return self.adc_readings
     
