@@ -13,9 +13,16 @@ import os
 import sys
 import time
 import ipaddress
+import struct
  
 import numpy as np
 import pcapy
+
+# firmware, ESS cookie, instrument ID, payload length, ignored flags,
+# pulse high/low words, and previous-pulse high/low words.
+_ESS_COMMON_HEADER = struct.Struct('<B 3x B H 2x I I I I')
+# Source/destination IPv4 addresses followed by source/destination UDP ports.
+_NETWORK_HEADER = struct.Struct('!4s 4s H H')
 
 # =============================================================================
 # RUNTIME PATH BOOTSTRAP (Ensures absolute imports always work)
@@ -618,10 +625,25 @@ class BaseReader:
             'prev_pulse_time' : int  — previous pulse timestamp (ns, int64)
             'data_start_idx'  : int  — byte index at which readout payload begins
         """
-        # ---- firmware version → header size (updated on every packet) -------
-        fw_version = int.from_bytes(
-            packet_data[index_ess - 1 : index_ess], byteorder='little'
-        )
+        # Preserve int.from_bytes' behavior for offset-zero cookies and short tails.
+        header_offset = index_ess - 1
+        header_data = packet_data
+        if header_offset < 0:
+            header_data = b'\0' + header_data
+            header_offset = 0
+        header_end = header_offset + _ESS_COMMON_HEADER.size
+        if len(header_data) < header_end:
+            header_data = header_data.ljust(header_end, b'\0')
+
+        (
+            fw_version,
+            instr_id_value,
+            ess_length_value,
+            pulse_hi_sec,
+            pulse_lo_ticks,
+            prev_hi_sec,
+            prev_lo_ticks,
+        ) = _ESS_COMMON_HEADER.unpack_from(header_data, header_offset)
  
         # Always overwrite 
         if fw_version == 0:
@@ -631,29 +653,19 @@ class BaseReader:
  
         self._full_header_size = self._main_header_size + self._ess_header_size
  
-        # ---- instrument ID --------------------------------------------------
-        instr_id = np.int64(
-            int.from_bytes(packet_data[index_ess + 3 : index_ess + 4], byteorder='little')
-        )
+        instr_id = np.int64(instr_id_value)
  
-        # ---- ESS payload length ---------------------------------------------
-        ess_length = np.int64(
-            int.from_bytes(packet_data[index_ess + 4 : index_ess + 6], byteorder='little')
-        )
+        ess_length = np.int64(ess_length_value)
  
         # ---- pulse timestamps using high-precision integer arithmetic -------
         # HIGH words are in whole seconds -> convert straight to integer nanoseconds (x 1_000_000_000)
-        pulse_hi_sec = int.from_bytes(packet_data[index_ess + 8 : index_ess + 12], byteorder='little')
         pulse_hi     = np.int64(pulse_hi_sec * 1_000_000_000)
  
-        prev_hi_sec  = int.from_bytes(packet_data[index_ess + 16 : index_ess + 20], byteorder='little')
         prev_hi      = np.int64(prev_hi_sec * 1_000_000_000)
  
         # LOW words are in clock ticks -> multiply by float scalar and round to integer immediately
-        pulse_lo_ticks = int.from_bytes(packet_data[index_ess + 12 : index_ess + 16], byteorder='little')
         pulse_lo       = np.int64(round(pulse_lo_ticks * self.ns_per_clock_tick))
  
-        prev_lo_ticks  = int.from_bytes(packet_data[index_ess + 20 : index_ess + 24], byteorder='little')
         prev_lo        = np.int64(round(prev_lo_ticks * self.ns_per_clock_tick))
  
         # Combine components cleanly using pure integer addition
@@ -1110,16 +1122,14 @@ class PcapngFileReader(BaseReader):
                           by _print_ip_report() after the scan loop.
         """
         try:
-            # ---- IPv4 source and destination ------------------------------------
-            src_ip = str(ipaddress.IPv4Address(packet_data[index_ess - 18 : index_ess - 14]))
-            dst_ip = str(ipaddress.IPv4Address(packet_data[index_ess - 14 : index_ess - 10]))
-    
-            # ---- UDP ports ------------------------------------------------------
-            src_port = np.int64(int.from_bytes(packet_data[index_ess - 10 : index_ess - 8], byteorder='big'))
-            dst_port = np.int64(int.from_bytes(packet_data[index_ess - 8  : index_ess - 6], byteorder='big'))
+            src_ip_bytes, dst_ip_bytes, src_port, dst_port = _NETWORK_HEADER.unpack_from(
+                packet_data, index_ess - 18
+            )
+            src_ip = str(ipaddress.IPv4Address(src_ip_bytes))
+            dst_ip = str(ipaddress.IPv4Address(dst_ip_bytes))
     
             # ---- accumulate for post-scan unique-connection report --------------
-            ip_accumulator.append((src_ip, int(src_port), dst_ip, int(dst_port)))
+            ip_accumulator.append((src_ip, src_port, dst_ip, dst_port))
         except Exception:
             pass
  
