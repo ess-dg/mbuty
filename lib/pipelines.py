@@ -54,7 +54,6 @@ never pays for imports it doesn't use.
 
 import os
 import sys
-from contextlib import nullcontext
 import numpy as np 
 
 # =============================================================================
@@ -92,7 +91,6 @@ class BasePipeline:
         self.readouts_container = readouts_container
         self.parameters = parameters
         self.config = config
-        self.profiler = None
         
         self.out_of_bounds = self.parameters.plotting.histogOutBounds
 
@@ -108,11 +106,6 @@ class BasePipeline:
 
     def analyze(self) -> None:
         raise NotImplementedError
-
-    def _profile(self, label: str):
-        if self.profiler is None:
-            return nullcontext()
-        return self.profiler.measure(f'Analysis / Detector pipeline / {label}')
     
     def build_plotters(self) -> None:
         """Subclasses set self.readout_plotter / hit_plotter / event_plotter
@@ -270,13 +263,11 @@ class MBPipeline(BasePipeline):
             return
         # Calibrating
         from lib.calibration import VMMCalibrationEngine
-        with self._profile('calibration'):
-            VMMCalibrationEngine(self.readouts_container, self.config, self.parameters).process_pipeline()
+        VMMCalibrationEngine(self.readouts_container, self.config, self.parameters).process_pipeline()
         # Mapping
         from lib.mapping_engine import MBMapper
         print(f"{INFO}Mapping MB detector (units mapped according to IDs){RESET}")
-        with self._profile('mapping'):
-            self.hits_container = MBMapper.map(self.readouts_container, self.config)
+        self.hits_container = MBMapper.map(self.readouts_container, self.config)
         
         # from lib.data_generator import hits_gen
         # self.hits_container = hits_gen()
@@ -288,17 +279,14 @@ class MBPipeline(BasePipeline):
         # self.events_container = VMMNormalClustererOld.cluster(self.hits_container, self.config, time_window)
         
         from lib.clustering_engine import  VMMNormalClusterer
-        with self._profile('clustering'):
-            self.events_container = VMMNormalClusterer.cluster(self.hits_container, self.config, time_window)
+        self.events_container = VMMNormalClusterer.cluster(self.hits_container, self.config, time_window)
         
         # Calculate abs units
         from lib.abs_units_engine import MBAbsUnitsCalculator
-        with self._profile('absolute units and ToF'):
-            MBAbsUnitsCalculator(self.events_container, self.config, self.parameters).process_pipeline(remove_invalid_tofs=self.parameters.plotting.removeInvalidToFs)
+        MBAbsUnitsCalculator(self.events_container, self.config, self.parameters).process_pipeline(remove_invalid_tofs=self.parameters.plotting.removeInvalidToFs)
         # Apply soft thresholds
         from lib.threshold_engine import VMMThresholdEngine
-        with self._profile('thresholds'):
-            VMMThresholdEngine(self.events_container, self.config, self.parameters).process_pipeline()
+        VMMThresholdEngine(self.events_container, self.config, self.parameters).process_pipeline()
         
     def build_plotters(self, unit_ids) -> None:
         from lib.histograms import MBAxisSet
@@ -541,18 +529,12 @@ class BeamMonitorPipeline:
         self.readouts_container = readouts_container
         self.parameters   = parameters
         self.config       = config
-        self.profiler     = None
 
         self.events_container = None
         self.event_plotter    = None
 
     def analyze(self) -> None:
         raise NotImplementedError
-
-    def _profile(self, label: str):
-        if self.profiler is None:
-            return nullcontext()
-        return self.profiler.measure(f'Analysis / Beam-monitor pipeline / {label}')
 
     def build_plotter(self) -> None:
         from lib.histograms import BMAxisSet
@@ -635,20 +617,16 @@ class GenericBMPipeline(BeamMonitorPipeline):
         # self.readouts_container.matrix['type'] = 2
         # self.readouts_container.matrix['type'][4] = 1
         
-        with self._profile('mapping'):
-            self.events_container = BMMapper.map(self.readouts_container, self.config)
+        self.events_container = BMMapper.map(self.readouts_container, self.config)
         print(f'{INFO}Calculating Beam Monitor ToF/wavelength...{RESET}')
-        with self._profile('ToF and wavelength'):
-            self.events_container.compute_and_filter_tof(remove_invalid=self.parameters.plotting.removeInvalidToFs)
+        self.events_container.compute_and_filter_tof(remove_invalid=self.parameters.plotting.removeInvalidToFs)
         if self.parameters.wavelength.calculateLambda:
             from lib.abs_units_engine import calculate_monitor_wavelength
-            with self._profile('wavelength'):
-                calculate_monitor_wavelength(self.events_container, self.parameters)
+            calculate_monitor_wavelength(self.events_container, self.parameters)
             
         # Apply monitor thresholds 
         from lib.threshold_engine import apply_monitor_threshold
-        with self._profile('thresholds'):
-            apply_monitor_threshold(self.events_container, self.parameters.MONitor.MONThreshold)
+        apply_monitor_threshold(self.events_container, self.parameters.MONitor.MONThreshold)
 
 ###############################################################################
 
