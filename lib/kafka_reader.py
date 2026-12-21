@@ -189,7 +189,8 @@ class KafkaReader(BaseReader):
                     packet_length = len(packet_data)
 
                 except Exception:
-                    self._dprint('--> other packet found')
+                    if self.debug:
+                        print('--> other packet found')
                     print(f'{ERR}ERROR ---> streaming failed ... exiting ...{RESET}')
                     time.sleep(2)
                     sys.exit()
@@ -205,7 +206,8 @@ class KafkaReader(BaseReader):
                         self._full_header_size = self._main_header_size + self._ess_header_size
                         self._kafka_ts_byte    = int(packet_data[index_ess + 7])
 
-                self._dprint(f'\npacket {n + 1} of {self._n_packets} received')
+                if self.debug:
+                    print(f'\npacket {n + 1} of {self._n_packets} received')
                 yield packet_data, packet_length
 
         finally:
@@ -242,7 +244,7 @@ class KafkaReader(BaseReader):
         
         # Flush accumulators
         self._fw_versions_raw.clear()
-        self._ip_tuples_raw.clear()
+        self._connection_keys.clear()
 
     # ------------------------------------------------------------------
     # Private: broker connection helper

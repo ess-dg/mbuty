@@ -176,7 +176,7 @@ class BaseReader:
 
         # ---- per-file accumulator lists (consumed by _run_warnings_and_checks) ----
         self._fw_versions_raw = []
-        self._ip_tuples_raw   = []
+        self._connection_keys: list[bytes] = []
 
         # ---- one-shot warning flags -----------------------------------------
         # self._warned_bm = False  # BM data found in ring < 11
@@ -403,7 +403,7 @@ class BaseReader:
                 profile_calls[_PROFILE_FIRMWARE] += 1
                 substage_started = time.perf_counter()
             # For kafka this is just a simple pass - nothing happens
-            self._process_network_layer(packet_data, index_ess, self._ip_tuples_raw)
+            self._process_network_layer(packet_data, index_ess, self._connection_keys)
             if profile_packet_steps:
                 profile_durations[_PROFILE_IP_METADATA] += time.perf_counter() - substage_started
                 profile_calls[_PROFILE_IP_METADATA] += 1
@@ -436,7 +436,8 @@ class BaseReader:
 
             if payload_bytes == 0:
                 self._counter_empty_ess_packets += 1
-                self._dprint(f'empty packet No. {self._counter_empty_ess_packets}')
+                if self.debug:
+                    print(f'empty packet No. {self._counter_empty_ess_packets}')
                 _heartbeats_all_list.append(pulse_t)   # valid ESS header; record for all-HB
                 # Not appended to _heartbeats_data_list — no physics data in this packet.
                 if self._counter_valid_ess_packets % self._steps_for_progress == 0:
@@ -460,10 +461,11 @@ class BaseReader:
             n_readouts = int(payload_bytes // single_readout_size)
             self._total_readout_count += n_readouts
 
-            self._dprint(
-                f'ESS packet length {ess_length} bytes, packetLength {packet_length} bytes, '
-                f'readouts in packet {n_readouts}'
-            )
+            if self.debug:
+                print(
+                    f'ESS packet length {ess_length} bytes, packetLength {packet_length} bytes, '
+                    f'readouts in packet {n_readouts}'
+                )
 
             # ------------------------------------------------------------------
             # 8. Ring extraction for BM routing (first readout byte, all packets
@@ -606,13 +608,14 @@ class BaseReader:
         
         self._print_data_warnings(out_of_position_counter, icmp_counter, other_counter)
         
-        self._dprint(
-            f'\n All Packets {self._counter_packets}, '
-            f'Candidates for Data {self._counter_candidate_packets} --> '
-            f'Valid ESS {self._counter_valid_ess_packets} '
-            f'(empty {self._counter_empty_ess_packets}), '
-            f'NonESS {self._counter_non_ess_packets}'
-        )
+        if self.debug:
+            print(
+                f'\n All Packets {self._counter_packets}, '
+                f'Candidates for Data {self._counter_candidate_packets} --> '
+                f'Valid ESS {self._counter_valid_ess_packets} '
+                f'(empty {self._counter_empty_ess_packets}), '
+                f'NonESS {self._counter_non_ess_packets}'
+            )
 
         # trim containers
         for c in self._all_containers():
@@ -962,18 +965,6 @@ class BaseReader:
                 f'\n {WARN}\t Readouts {total_num_readouts}: {valid_tofs} ToFs valid '
                 f'({valid_valid} valid, {valid_prev_p} PrevPulse corrected) - invalid {total_counter_2} {RESET}'
             )
-    # ------------------------------------------------------------------
-    # Debug helper
-    # ------------------------------------------------------------------
- 
-    def _dprint(self, msg: str) -> None:
-        """Conditional debug print"""
-        if self.debug:
-            print(f"{msg}")
-            
-            
-            
-            
 
 class PcapngFileReader(BaseReader):
     """
@@ -1158,7 +1149,8 @@ class PcapngFileReader(BaseReader):
             self._counter_candidate_packets = self._prealloc_length
             self._counter_packets           = self._prealloc_length
 
-        self._dprint(f'prealloc_length {self._prealloc_length}')
+        if self.debug:
+            print(f'prealloc_length {self._prealloc_length}')
 
     # ------------------------------------------------------------------
     # Network layer extraction and ICMP gate
@@ -1200,54 +1192,32 @@ class PcapngFileReader(BaseReader):
           Src port       : bytes [index_ess-10 : index_ess-8]
           Dst port       : bytes [index_ess-8  : index_ess-6]
  
-        ICMP check:
-          IP protocol byte == 1 means ICMP. The RMM firmware occasionally sends
-          ping packets that embed ESS data but must be discarded. We detect this
-          here so the caller can skip payload extraction cleanly.
- 
         Parameters
         ----------
         packet_data     : raw bytes of the current pcapng block
         index_ess       : byte index returned by locate_ess_cookie()
-        ip_accumulator  : list to which (src_ip_bytes, src_port, dst_ip_bytes,
-                          dst_port) tuples are appended; IP addresses remain
-                          packed bytes until the unique-connection report.
+        ip_accumulator  : packed IPv4 address and UDP port pairs in wire order.
         """
-        try:
-            src_ip_bytes, dst_ip_bytes, src_port, dst_port = _NETWORK_HEADER.unpack_from(
-                packet_data, index_ess - 18
-            )
-    
-            # ---- accumulate for post-scan unique-connection report --------------
-            ip_accumulator.append((src_ip_bytes, src_port, dst_ip_bytes, dst_port))
-        except Exception:
-            pass
+        if index_ess < 18:
+            if self.debug:
+                print(f'Not enough bytes before ESS at offset {index_ess} for IP metadata')
+            return
+        ip_accumulator.append(packet_data[index_ess - 18:index_ess - 6])
  
  
-    def _print_ip_report(self, ip_accumulator: list) -> None:
-        """
-        Deduplicate packed connection tuples and convert unique IP addresses
-        to strings only when printing the original diagnostic format.
- 
-        Called once by _scan_and_allocate() after the scan loop completes.
-        In 'allocate' mode, all candidate packets contribute.
-        In 'quick' mode, only the first valid ESS packet contributes.
-        """
+    def _print_ip_report(self, ip_accumulator: list[bytes]) -> None:
+        """Count packed connections from the read pass and unpack each distinct key once."""
         print("checking IPs:ports ...")
  
-        connection_counts = Counter(ip_accumulator)
-        connections = sorted(
-            (
-                (
-                    str(ipaddress.IPv4Address(src_ip)),
-                    src_port,
-                    str(ipaddress.IPv4Address(dst_ip)),
-                    dst_port,
-                ),
-                count,
+        connections = []
+        for key, count in Counter(ip_accumulator).items():
+            src_ip, dst_ip, src_port, dst_port = _NETWORK_HEADER.unpack(key)
+            conn = (
+                str(ipaddress.IPv4Address(src_ip)), src_port,
+                str(ipaddress.IPv4Address(dst_ip)), dst_port,
             )
-            for (src_ip, src_port, dst_ip, dst_port), count in connection_counts.items()
-        )
+            connections.append((conn, count))
+        connections.sort()
         for kk, (conn, num) in enumerate(connections):
             src_ip, src_port, dst_ip, dst_port = conn
             print(
@@ -1293,8 +1263,8 @@ class PcapngFileReader(BaseReader):
 
         # 3. Deduplicated IP and Port network map report
         with self._profile('Post-read metadata checks / stream diagnostics / IP report'):
-            if self._ip_tuples_raw:
-                self._print_ip_report(self._ip_tuples_raw)
+            if self._connection_keys:
+                self._print_ip_report(self._connection_keys)
 
         # 4. Valid instrument stream verification lookup
         with self._profile('Post-read metadata checks / stream diagnostics / validate instrument IDs'):
@@ -1315,7 +1285,7 @@ class PcapngFileReader(BaseReader):
         # Flush internal telemetry accumulation collections to free memory overhead after validation finishes
         with self._profile('Post-read metadata checks / stream diagnostics / clear telemetry'):
             self._fw_versions_raw.clear()
-            self._ip_tuples_raw.clear()
+            self._connection_keys.clear()
            
 # =============================================================================
 # Module-level diagnostic utility functions
