@@ -344,7 +344,7 @@ config = {
         "parameters.fileManagement.fileName": {
             "label": "Data File Name(s)",
             "type": "multiSelect",
-            "default": ["ESSmask2023.pcapng"], 
+            "default": ["MG_box1data.pcapng"], 
             "dynamicOptions": dataFileOptions,
             "watchKeys": [
                 "parameters.acqMode",
@@ -431,7 +431,7 @@ config = {
         "parameters.fileManagement.configFileName": {
             "label": "Select Config File",
             "type": "dropdown",
-            "default": "MB_AMOR.json",
+            "default": "MG_BOX.json",
             "optionsFromPath": "parameters.fileManagement.configFilePath",
             "fileTypeFilter": ".json",
             "info": "Must select config file",
