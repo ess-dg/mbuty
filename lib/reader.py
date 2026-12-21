@@ -350,11 +350,17 @@ class BaseReader:
 
             # Accumulate telemetry parameters dynamically on every valid packet step during decoding
             self._fw_versions_raw.append(hdr['fw_version'])
+            if profile_packet_steps:
+                self.profiler.record(
+                    'Reader / Packet loop / parse ESS header and route instrument / collect firmware version',
+                    time.perf_counter() - substage_started
+                )
+                substage_started = time.perf_counter()
             # For kafka this is just a simple pass - nothing happens
             self._process_network_layer(packet_data, index_ess, self._ip_tuples_raw)
             if profile_packet_steps:
                 self.profiler.record(
-                    'Reader / Packet loop / parse ESS header and route instrument / collect firmware and IP metadata',
+                    'Reader / Packet loop / parse ESS header and route instrument / collect IP metadata',
                     time.perf_counter() - substage_started
                 )
                 substage_started = time.perf_counter()
@@ -1170,27 +1176,25 @@ class PcapngFileReader(BaseReader):
         ----------
         packet_data     : raw bytes of the current pcapng block
         index_ess       : byte index returned by locate_ess_cookie()
-        ip_accumulator  : list to which (src_ip, src_port, dst_ip, dst_port)
-                          tuples are appended during the scan pass; consumed
-                          by _print_ip_report() after the scan loop.
+        ip_accumulator  : list to which (src_ip_bytes, src_port, dst_ip_bytes,
+                          dst_port) tuples are appended; IP addresses remain
+                          packed bytes until the unique-connection report.
         """
         try:
             src_ip_bytes, dst_ip_bytes, src_port, dst_port = _NETWORK_HEADER.unpack_from(
                 packet_data, index_ess - 18
             )
-            src_ip = str(ipaddress.IPv4Address(src_ip_bytes))
-            dst_ip = str(ipaddress.IPv4Address(dst_ip_bytes))
     
             # ---- accumulate for post-scan unique-connection report --------------
-            ip_accumulator.append((src_ip, src_port, dst_ip, dst_port))
+            ip_accumulator.append((src_ip_bytes, src_port, dst_ip_bytes, dst_port))
         except Exception:
             pass
  
  
     def _print_ip_report(self, ip_accumulator: list) -> None:
         """
-        Deduplicate the connection tuples gathered during the scan pass and
-        print the unique-connection map in the original diagnostic format.
+        Deduplicate packed connection tuples and convert unique IP addresses
+        to strings only when printing the original diagnostic format.
  
         Called once by _scan_and_allocate() after the scan loop completes.
         In 'allocate' mode, all candidate packets contribute.
@@ -1199,7 +1203,19 @@ class PcapngFileReader(BaseReader):
         print("checking IPs:ports ...")
  
         connection_counts = Counter(ip_accumulator)
-        for kk, (conn, num) in enumerate(sorted(connection_counts.items())):
+        connections = sorted(
+            (
+                (
+                    str(ipaddress.IPv4Address(src_ip)),
+                    src_port,
+                    str(ipaddress.IPv4Address(dst_ip)),
+                    dst_port,
+                ),
+                count,
+            )
+            for (src_ip, src_port, dst_ip, dst_port), count in connection_counts.items()
+        )
+        for kk, (conn, num) in enumerate(connections):
             src_ip, src_port, dst_ip, dst_port = conn
             print(
                 f"\tConnection {kk} found ({num} pkts) --> "
