@@ -18,7 +18,6 @@ import ipaddress
 import struct
  
 import numpy as np
-import pcapy
 
 # firmware, ESS cookie, instrument ID, payload length, ignored flags,
 # pulse high/low words, and previous-pulse high/low words.
@@ -1253,6 +1252,8 @@ class PcapngFileReader(BaseReader):
         Open the capture and yield each packet with its original length.
         Used by the pre-scan and BaseReader._read_packets().
         """
+        import pcapy
+
         capture = pcapy.open_offline(self.file_path)
         try:
             while True:

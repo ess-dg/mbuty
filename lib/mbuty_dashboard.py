@@ -20,7 +20,7 @@ import numpy as np
 import os
 # os.environ["QT_API"] = "pyside6"
 
-from qtpy.QtCore import Qt, QAbstractTableModel, QModelIndex, QSortFilterProxyModel, QTimer, QEventLoop, Signal
+from qtpy.QtCore import Qt, QAbstractTableModel, QModelIndex, QTimer, QEventLoop, Signal
 from qtpy.QtWidgets import (
     QApplication,
     QMainWindow,

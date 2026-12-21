@@ -12,9 +12,13 @@ Helium-3 gas tubes, and skadi detectors as well as beam monitors BM and IBM
 ###############################################################################
 import numpy as np
 import time
-import pandas as pd 
+from typing import TYPE_CHECKING
 import os
 import sys
+
+if TYPE_CHECKING:
+    import pandas as pd
+
 # =============================================================================
 _workspace = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _workspace not in sys.path:
@@ -69,7 +73,7 @@ class readouts():
         self.matrix = self.matrix[:self.fill_count]
         return had_slack
     
-    def get_data_frame(self) -> pd.DataFrame:
+    def get_data_frame(self) -> "pd.DataFrame":
         """
         Slices out the actively populated data rows and converts the structured 
         NumPy matrix into a cleanly labeled Pandas DataFrame.
@@ -78,6 +82,7 @@ class readouts():
         Spyder's Variable Explorer or terminal debugging sessions.
         """
         active_data = self.matrix[:self.fill_count]
+        import pandas as pd
         return pd.DataFrame(active_data)
 
     def clean_and_sort(self, parameters=None, config=None) -> None:
@@ -325,7 +330,7 @@ class readoutsVMMnormal(readoutsVMM):
         self.matrix['timeStamp'][m] = self.matrix['timeCoarse'][m] + tdc_ns
         
         
-    def get_data_frame(self) -> pd.DataFrame:
+    def get_data_frame(self) -> "pd.DataFrame":
         """
         Slices out the actively populated data rows and converts the structured 
         NumPy matrix into a cleanly labeled Pandas DataFrame.
@@ -356,6 +361,7 @@ class readoutsVMMnormal(readoutsVMM):
             'instrID',
         ]
 
+        import pandas as pd
         df = pd.DataFrame(active_data[columns_to_extract])
 
         return df        
@@ -394,7 +400,7 @@ class readoutsVMMclustered(readoutsVMM):
 
         super().clean_and_sort(parameters)
         
-    def get_data_frame(self) -> pd.DataFrame:
+    def get_data_frame(self) -> "pd.DataFrame":
         """
         Slices out the actively populated data rows and converts the structured 
         NumPy matrix into a cleanly labeled Pandas DataFrame.
@@ -423,6 +429,7 @@ class readoutsVMMclustered(readoutsVMM):
             'instrID',
         ]
 
+        import pandas as pd
         df = pd.DataFrame(active_data[columns_to_extract])
 
         return df           
@@ -443,7 +450,7 @@ class readoutsR5560(readouts):
 
         super().__init__(size, hardware_fields)
         
-    def get_data_frame(self) -> pd.DataFrame:
+    def get_data_frame(self) -> "pd.DataFrame":
         """
         Slices out the actively populated data rows and converts the structured 
         NumPy matrix into a cleanly labeled Pandas DataFrame.
@@ -468,6 +475,7 @@ class readoutsR5560(readouts):
             'instrID',
         ]
 
+        import pandas as pd
         df = pd.DataFrame(active_data[columns_to_extract])
 
         return df           
@@ -554,7 +562,7 @@ class readoutsBM(readoutsBM_base):
                 
         
         
-    def get_data_frame(self) -> pd.DataFrame:
+    def get_data_frame(self) -> "pd.DataFrame":
         """
         Slices out the actively populated data rows and converts the structured 
         NumPy matrix into a cleanly labeled Pandas DataFrame.
@@ -579,6 +587,7 @@ class readoutsBM(readoutsBM_base):
             'instrID',
         ]
 
+        import pandas as pd
         df = pd.DataFrame(active_data[columns_to_extract])
 
         return df          
@@ -628,7 +637,7 @@ class readoutsIBM(readoutsBM_base):
         super().clean_and_sort(parameters, config)
 
 
-    def get_data_frame(self) -> pd.DataFrame:
+    def get_data_frame(self) -> "pd.DataFrame":
         """
         Slices out the actively populated data rows and converts the structured 
         NumPy matrix into a cleanly labeled Pandas DataFrame.
@@ -653,6 +662,7 @@ class readoutsIBM(readoutsBM_base):
             'instrID',
         ]
 
+        import pandas as pd
         df = pd.DataFrame(active_data[columns_to_extract])
 
         return df          
@@ -674,7 +684,7 @@ class readoutsSKADI(readouts):
         ]
         super().__init__(size, hardware_fields)
         
-    def get_data_frame(self) -> pd.DataFrame:
+    def get_data_frame(self) -> "pd.DataFrame":
         """
         Slices out the actively populated data rows and converts the structured 
         NumPy matrix into a cleanly labeled Pandas DataFrame.
@@ -702,6 +712,7 @@ class readoutsSKADI(readouts):
             'instrID',
         ]
 
+        import pandas as pd
         df = pd.DataFrame(active_data[columns_to_extract])
 
         return df

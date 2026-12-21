@@ -17,7 +17,6 @@ import json
 from pathlib import Path
 from collections import defaultdict
 from types import SimpleNamespace
-import matplotlib.pyplot as plt
 # Ingest new high-performance architecture modules
 from lib.colors import INFO, OK, WARN, ERR, RESET
 import lib.checks_and_helpers as checks
@@ -58,7 +57,9 @@ class MBUTYOrchestrator():
         print('----------------------------------------------------------------------')
         print(f'{INFO}Ciao {user_name}! Welcome to MBUTY 9.0 {RESET}')
         print('----------------------------------------------------------------------')
-        plt.close('all')
+        if self.plottingOnOff != 'gui' and 'matplotlib.pyplot' in sys.modules:
+            import matplotlib.pyplot as plt
+            plt.close('all')
         
         ### check version ###
         checks.checkPythonVersion()
@@ -272,8 +273,6 @@ class MBUTYOrchestrator():
             file_name: if provided, use for per-file reduced output naming;
                        if None, use all original filenames (combined mode)
         """
-        from lib.save_reduced_file import saveReducedDataToHDF, prepareReducedFileBaseName
-        
         with self.profiler.measure('Analysis / validate dependencies'):
             self.parameters.validateDependencies()
         
@@ -302,6 +301,8 @@ class MBUTYOrchestrator():
                 self._handle_plotting()
        
         if self.parameters.fileManagement.saveReducedFileONOFF:
+            from lib.save_reduced_file import saveReducedDataToHDF, prepareReducedFileBaseName
+
             # if file_names:
             #     reduced_name = prepareReducedFileBaseName(file_names)
             if isinstance(file_name, (list, tuple)):
@@ -369,7 +370,8 @@ class MBUTYOrchestrator():
                 self.bm_pipeline.plot()
  
         if not dashboard_shown and (self.detector_pipeline or (self.bm_pipeline and self.parameters.MONitor.MONOnOff)): 
-            plt.draw() 
+            import matplotlib.pyplot as plt
+            plt.draw()
             plt.pause(0.1)
             plt.show(block=False)
             input(f"{INFO}\nPress Enter to close all figures...{RESET}")

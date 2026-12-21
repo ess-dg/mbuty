@@ -12,12 +12,6 @@ import time
 import os
 import glob
 import sys
-# from PyQt5.QtWidgets import QFileDialog, QApplication
-from qtpy.QtWidgets import QFileDialog, QApplication
-
-app = QApplication.instance()
-if app is None:
-    app = QApplication(sys.argv)
 
 _workspace = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _workspace not in sys.path:
@@ -130,7 +124,10 @@ class fileDialogue():
 
    
     def openWindow(self):
-        
+        from qtpy.QtWidgets import QFileDialog, QApplication
+
+        # Keep the application alive when the CLI owns the dialog.
+        self._app = QApplication.instance() or QApplication(sys.argv)
         temp1 = QFileDialog.getOpenFileName(None, "Select Files", self.filePath, "pcapng files (*.pcapng *pcap)")
         temp2 = os.path.split(temp1[0])
         self.filePath = temp2[0]+'/'

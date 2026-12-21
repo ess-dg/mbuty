@@ -10,9 +10,13 @@ Helium-3 gas tubes, and skadi detectors as well as beam monitors BM and IBM
 """
 ###############################################################################
 import numpy as np
-import pandas as pd
+from typing import TYPE_CHECKING
 import sys
 import os
+
+if TYPE_CHECKING:
+    import pandas as pd
+
 # =============================================================================
 # RUNTIME PATH BOOTSTRAP
 # =============================================================================
@@ -150,8 +154,9 @@ class events():
         """Override in subclasses to print detector-specific clustering diagnostics."""
         pass
 
-    def get_data_frame(self) -> pd.DataFrame:
+    def get_data_frame(self) -> "pd.DataFrame":
         """Convert active matrix block to labeled DataFrame for easy inspection."""
+        import pandas as pd
         return pd.DataFrame(self.matrix)
 
     
@@ -262,7 +267,7 @@ class eventsVMMclustered(events):
         print(f'\t     accepted : {self.stats["n_accepted"]}')
         
         
-    def get_data_frame(self) -> pd.DataFrame:
+    def get_data_frame(self) -> "pd.DataFrame":
          """Convert active matrix block to labeled DataFrame for easy inspection."""
          
          columns_to_extract = [
@@ -284,6 +289,7 @@ class eventsVMMclustered(events):
             'wavelength'   
          ]
 
+         import pandas as pd
          df = pd.DataFrame(self.matrix[columns_to_extract])
 
          return df
@@ -436,7 +442,7 @@ class eventsVMMnormal(events):
         return int(np.sum(mask_1d_p0)), int(np.sum(mask_1d_p1))
     
     
-    def get_data_frame(self) -> pd.DataFrame:
+    def get_data_frame(self) -> "pd.DataFrame":
          """Convert active matrix block to labeled DataFrame for easy inspection."""
          
          columns_to_extract = [
@@ -459,6 +465,7 @@ class eventsVMMnormal(events):
             'wavelength'   
          ]
 
+         import pandas as pd
          df = pd.DataFrame(self.matrix[columns_to_extract])
 
          return df
@@ -491,7 +498,7 @@ class eventsR5560(events):
             f'rejected pile-up {s["n_pileup_flagged"]} ({pct(s["n_pileup_flagged"]):.1f}%), '
             f'rejected 0 ADC or NaN {n_other} ({pct(n_other):.1f}%)')
 
-    def get_data_frame(self) -> pd.DataFrame:
+    def get_data_frame(self) -> "pd.DataFrame":
          """Convert active matrix block to labeled DataFrame for easy inspection."""
          
          columns_to_extract = [
@@ -509,6 +516,7 @@ class eventsR5560(events):
             'wavelength'   
          ]
 
+         import pandas as pd
          df = pd.DataFrame(self.matrix[columns_to_extract])
 
          return df
@@ -652,7 +660,7 @@ class eventsSKADI(events):
        ]
        super().__init__(size, subclass_fields)
         
-    def get_data_frame(self) -> pd.DataFrame:
+    def get_data_frame(self) -> "pd.DataFrame":
          """Convert active matrix block to labeled DataFrame for easy inspection."""
          
          columns_to_extract = [
@@ -672,6 +680,7 @@ class eventsSKADI(events):
             'wavelength'   
          ]
 
+         import pandas as pd
          df = pd.DataFrame(self.matrix[columns_to_extract])
 
          return df  

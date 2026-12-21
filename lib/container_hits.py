@@ -11,7 +11,10 @@ Data containers for the mapped hits of VMM normal/clustered,
 """
 ###############################################################################
 import numpy as np
-import pandas as pd
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 ###############################################################################
 class hits():
@@ -178,11 +181,12 @@ class hits():
     # Debug / inspection
     # ------------------------------------------------------------------
 
-    def get_data_frame(self) -> pd.DataFrame:
+    def get_data_frame(self) -> "pd.DataFrame":
         """
         Converts the active matrix into a labeled Pandas DataFrame for
         interactive inspection in Spyder or a terminal.
         """
+        import pandas as pd
         return pd.DataFrame(self.matrix)
 ###############################################################################
 ###############################################################################
@@ -220,7 +224,7 @@ class hitsVMMnormal(hits):
         ]
         super().__init__(size, subclass_fields)
 
-    def get_data_frame(self) -> pd.DataFrame:
+    def get_data_frame(self) -> "pd.DataFrame":
          """Convert active matrix block to labeled DataFrame for easy inspection."""
          
          columns_to_extract = [
@@ -233,6 +237,7 @@ class hitsVMMnormal(hits):
             'adc',
          ]
 
+         import pandas as pd
          df = pd.DataFrame(self.matrix[columns_to_extract])
 
          return df
@@ -265,7 +270,7 @@ class hitsVMMclustered(hits):
         ]
         super().__init__(size, subclass_fields)
         
-    def get_data_frame(self) -> pd.DataFrame:
+    def get_data_frame(self) -> "pd.DataFrame":
          """Convert active matrix block to labeled DataFrame for easy inspection."""
          
          columns_to_extract = [
@@ -281,6 +286,7 @@ class hitsVMMclustered(hits):
             'mult1',
          ]
 
+         import pandas as pd
          df = pd.DataFrame(self.matrix[columns_to_extract])
 
          return df
@@ -305,7 +311,7 @@ class hitsR5560(hits):
         ]
         super().__init__(size, subclass_fields)
         
-    def get_data_frame(self) -> pd.DataFrame:
+    def get_data_frame(self) -> "pd.DataFrame":
          """Convert active matrix block to labeled DataFrame for easy inspection."""
          
          columns_to_extract = [
@@ -319,6 +325,7 @@ class hitsR5560(hits):
             'counter2',
          ]
 
+         import pandas as pd
          df = pd.DataFrame(self.matrix[columns_to_extract])
 
          return df

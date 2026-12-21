@@ -18,8 +18,11 @@ and per local channel within that unit.
 
 import os, sys
 import numpy as np
-import pandas as pd
+from typing import TYPE_CHECKING
 import json
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 _workspace = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _workspace not in sys.path:
@@ -55,6 +58,7 @@ def _read_threshold_file(filepath: str):
         return None
 
     print(f"\t {INFO}loading thresholds from file: {os.path.basename(filepath)} ...{RESET}")
+    import pandas as pd
     return pd.read_csv(filepath) if filepath.lower().endswith('.csv') else pd.read_excel(filepath)
 
 
@@ -74,7 +78,7 @@ def validate_entries_in_th(unit_ids,unit_cols):
 _PLANE_TO_CHANNEL_TYPE = {'wire': 'ch0', 'strip': 'ch1', 'grid': 'ch1'}
 
 ###############################################################################
-def _validate_wire_strip_threshold_file(df: pd.DataFrame, unit_ids, num_wires, num_strips) -> bool:
+def _validate_wire_strip_threshold_file(df: "pd.DataFrame", unit_ids, num_wires, num_strips) -> bool:
     """
     Checks the file's shape against what the config actually expects:
       - a plane column, a channel column, and at least one unit column
@@ -288,7 +292,7 @@ class ThresholdTable:
 #     6000.0   6200.0   5800.0   6100.0
 # =============================================================================
 
-def _validate_tube_threshold_file(df: pd.DataFrame, unit_ids) -> bool:
+def _validate_tube_threshold_file(df: "pd.DataFrame", unit_ids) -> bool:
     """
     A tube file has no plane/channel columns -- just tube IDs as headers
     and exactly one row of threshold values, since each tube is its own

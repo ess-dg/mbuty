@@ -6,7 +6,7 @@ Created on Thu Jul  9 11:34:14 2026
 @authors: Francesco Piscitelli
 """
 ###############################################################################
-import importlib.metadata
+from importlib import import_module
 import sys, time
 
 ###############################################################################
@@ -26,17 +26,19 @@ def checkPythonVersion():
 ###############################################################################
 def _getMissingPackages(required):
     missing = set()
-    for package in required:
+    for module, package in required.items():
         try:
-            importlib.metadata.version(package)
-        except importlib.metadata.PackageNotFoundError:
+            import_module(module)
+        except ModuleNotFoundError as exc:
+            if exc.name != module:
+                raise
             missing.add(package)
     return missing
 
 
 def checkPackagePcap():
 
-    required = {'pcapy-ng'}
+    required = {'pcapy': 'pcapy-ng'}
     missing = _getMissingPackages(required)
 
     if missing:
@@ -51,7 +53,11 @@ def checkPackagePcap():
 
 def checkPackageKafka():
 
-    required = {'flatbuffers', 'configargparse', 'confluent-kafka'}
+    required = {
+        'flatbuffers': 'flatbuffers',
+        'configargparse': 'configargparse',
+        'confluent_kafka': 'confluent-kafka',
+    }
     missing = _getMissingPackages(required)
 
     if missing:

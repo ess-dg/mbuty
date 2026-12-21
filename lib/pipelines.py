@@ -55,7 +55,6 @@ never pays for imports it doesn't use.
 import os
 import sys
 from contextlib import nullcontext
-import matplotlib.pyplot as plt
 import numpy as np 
 
 # =============================================================================
@@ -194,6 +193,7 @@ class BasePipeline:
         """Plots a single section (one block of unit IDs), closing the
         previous section's figures first. Shared by execute()'s CLI loop
         and, later, a GUI's per-click handler."""
+        import matplotlib.pyplot as plt
         plt.close('all')
         self.make_plots(unit_ids=unit_ids)
         plt.show(block=False)
@@ -240,6 +240,7 @@ class BasePipeline:
             self.make_plots(unit_ids)
             return
         
+        import matplotlib.pyplot as plt
         blocks = _chunk(unit_ids, self.parameters.plotting.plottingInSectionsBlocks)
 
         print(f'{INFO}\nPlotting in {len(blocks)} section(s) of '

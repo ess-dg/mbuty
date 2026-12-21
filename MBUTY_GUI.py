@@ -11,8 +11,6 @@ import sys
 import ctypes
 import threading
 
-import matplotlib.pyplot as plt
-
 from qtpy.QtCore import Qt, QObject, Signal
 from qtpy.QtGui import QPixmap
 from qtpy.QtWidgets import (
@@ -27,6 +25,12 @@ from GUI import theme
 from GUI import gui_utils
 from GUI.gui_config import config, parameters
 from lib import terminal as ta
+
+
+def _close_figures():
+    if "matplotlib.pyplot" in sys.modules:
+        import matplotlib.pyplot as plt
+        plt.close("all")
 
 
 class _MainThreadDispatcher(QObject):
@@ -571,7 +575,7 @@ class MBUTYMainWindow(QMainWindow):
 
         self.stop_button.setVisible(True)
         self._setup_output_console(clear_content=True)
-        plt.close("all")
+        _close_figures()
 
         def backend_work():
             try:
@@ -667,6 +671,7 @@ class MBUTYMainWindow(QMainWindow):
                 self._section_mode = "loose"
                 # fall through to the loose-plot branch below for this section
 
+        import matplotlib.pyplot as plt
         backend.detector_pipeline.plot_section(block)
         plt.draw()
         try:
@@ -697,7 +702,7 @@ class MBUTYMainWindow(QMainWindow):
                 self._current_dashboard.close()
                 self._current_dashboard = None
             else:
-                plt.close("all")
+                _close_figures()
             self._section_idx += 1
         finally:
             self._advancing = False
@@ -709,7 +714,7 @@ class MBUTYMainWindow(QMainWindow):
             if self._current_dashboard is not None:
                 self._current_dashboard.close()
                 self._current_dashboard = None
-            plt.close("all")
+            _close_figures()
         finally:
             self._advancing = False
         self._finish_sections()
@@ -748,7 +753,7 @@ class MBUTYMainWindow(QMainWindow):
         if self._current_dashboard is not None:
             self._current_dashboard.close()
             self._current_dashboard = None
-        plt.close("all")
+        _close_figures()
         sys.stdout = self.original_stdout
         super().closeEvent(event)
 

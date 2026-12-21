@@ -8,7 +8,6 @@ Created on Fri Sep  3 11:34:33 2021
 
 ###############################################################################
 
-import numpy as np
 import os
 import sys
 import time 
