@@ -263,9 +263,9 @@ class BaseReader:
         """
         print('\n', end='')
 
-        out_of_position_counter = np.int64(0)
-        icmp_counter            = np.int64(0)
-        other_counter           = np.int64(0)
+        out_of_position_counter = 0
+        icmp_counter            = 0
+        other_counter           = 0
 
         _heartbeats_all_list  = []
         _heartbeats_data_list = []
@@ -296,17 +296,17 @@ class BaseReader:
             # ------------------------------------------------------------------
             # 2. Cookie position check + ICMP gate
             # ------------------------------------------------------------------
-            data_start_idx  = np.int64(self._ess_header_size + (index_ess - 2))
-            icmp_byte_extra = np.int64(28)
+            data_start_idx  = self._ess_header_size + (index_ess - 2)
+            icmp_byte_extra = 28
             icmp_flag       = False
 
             if data_start_idx != self._full_header_size:
-                out_of_position_counter += np.int64(1)
+                out_of_position_counter += 1
                 if data_start_idx == self._full_header_size + icmp_byte_extra:
-                    icmp_counter += np.int64(1)
+                    icmp_counter += 1
                     icmp_flag = True
                 else:
-                    other_counter += np.int64(1)
+                    other_counter += 1
 
             if icmp_flag:
                 continue
@@ -317,21 +317,21 @@ class BaseReader:
             hdr = self.extract_common_ess_header(packet_data, index_ess)
 
             # Accumulate telemetry parameters dynamically on every valid packet step during decoding
-            self._fw_versions_raw.append(np.int64(hdr['fw_version']))
+            self._fw_versions_raw.append(hdr['fw_version'])
             # For kafka this is just a simple pass - nothing happens
             self._process_network_layer(packet_data, index_ess, self._ip_tuples_raw)
 
-            instr_id       = np.int64(hdr['instr_id'])
-            pulse_t        = np.int64(hdr['pulse_time'])
-            prev_pt        = np.int64(hdr['prev_pulse_time'])
-            ess_length     = np.int64(hdr['ess_length'])
-            data_start_idx = np.int64(hdr['data_start_idx'])
+            instr_id       = hdr['instr_id']
+            pulse_t        = hdr['pulse_time']
+            prev_pt        = hdr['prev_pulse_time']
+            ess_length     = hdr['ess_length']
+            data_start_idx = hdr['data_start_idx']
 
             # ------------------------------------------------------------------
             # 4. Instrument registry lookup
             # ------------------------------------------------------------------
             single_readout_size, hw = get_readout_spec(int(instr_id))
-            single_readout_size     = np.int64(single_readout_size)
+            single_readout_size     = single_readout_size
 
             # Track known vs unknown IDs for post-read check_valid_data_stream.
             if hw is not None:
@@ -342,7 +342,7 @@ class BaseReader:
             # ------------------------------------------------------------------
             # 6. Empty-packet gate — heartbeat only
             # ------------------------------------------------------------------
-            payload_bytes = np.int64(packet_length - data_start_idx)
+            payload_bytes = packet_length - data_start_idx
 
             if payload_bytes == 0:
                 self._counter_empty_ess_packets += 1
@@ -379,10 +379,8 @@ class BaseReader:
             # 8. Ring extraction for BM routing (first readout byte, all packets
             #    from one device share the same ring so first byte is sufficient)
             # ------------------------------------------------------------------
-            # physical_ring = np.int64(
-            #     int.from_bytes(packet_data[data_start_idx:data_start_idx + 1], byteorder='little')
-            # )
-            # ring = np.int64(physical_ring // 2)
+            # physical_ring = int.from_bytes(packet_data[data_start_idx:data_start_idx + 1], byteorder='little')
+            # ring = physical_ring // 2
 
             # # ------------------------------------------------------------------
             # # 9. BM routing conditions 
@@ -460,8 +458,8 @@ class BaseReader:
             # ------------------------------------------------------------------
             # 11. Slice the destination container write window
             # ------------------------------------------------------------------
-            start      = np.int64(dest_container.fill_count)
-            stop       = np.int64(start + n_readouts)
+            start      = dest_container.fill_count
+            stop       = start + n_readouts
             dest_block = dest_container.matrix[start:stop]
 
             # ------------------------------------------------------------------
@@ -653,27 +651,27 @@ class BaseReader:
  
         self._full_header_size = self._main_header_size + self._ess_header_size
  
-        instr_id = np.int64(instr_id_value)
+        instr_id = instr_id_value
  
-        ess_length = np.int64(ess_length_value)
+        ess_length = ess_length_value
  
         # ---- pulse timestamps using high-precision integer arithmetic -------
         # HIGH words are in whole seconds -> convert straight to integer nanoseconds (x 1_000_000_000)
-        pulse_hi     = np.int64(pulse_hi_sec * 1_000_000_000)
+        pulse_hi     = pulse_hi_sec * 1_000_000_000
  
-        prev_hi      = np.int64(prev_hi_sec * 1_000_000_000)
+        prev_hi      = prev_hi_sec * 1_000_000_000
  
         # LOW words are in clock ticks -> multiply by float scalar and round to integer immediately
-        pulse_lo       = np.int64(round(pulse_lo_ticks * self.ns_per_clock_tick))
+        pulse_lo       = round(pulse_lo_ticks * self.ns_per_clock_tick)
  
-        prev_lo        = np.int64(round(prev_lo_ticks * self.ns_per_clock_tick))
+        prev_lo        = round(prev_lo_ticks * self.ns_per_clock_tick)
  
         # Combine components cleanly using pure integer addition
         pulse_time      = pulse_hi + pulse_lo
         prev_pulse_time = prev_hi + prev_lo
  
         # ---- data payload start index ---------------------------------------
-        data_start_idx = np.int64(self._ess_header_size + (index_ess - 2))
+        data_start_idx = self._ess_header_size + (index_ess - 2)
  
         return {
             'fw_version'      : int(fw_version),
@@ -1012,7 +1010,7 @@ class PcapngFileReader(BaseReader):
         packet_sizes        = []
         header_resolved     = False
         max_ess_for_quick   = 1
-        ess_packets_scanned = np.int64(0)
+        ess_packets_scanned = 0
 
         # Track the fallback packet marker for time source checking
         self._scan_last_packet_data = None
@@ -1031,7 +1029,7 @@ class PcapngFileReader(BaseReader):
                 if index_ess == -1:
                     continue
 
-                ess_packets_scanned += np.int64(1)
+                ess_packets_scanned += 1
 
                 # Resolve FW version and header size from the first ESS packet only.
                 if not header_resolved:
@@ -1043,7 +1041,7 @@ class PcapngFileReader(BaseReader):
                 self._scan_last_index_ess   = index_ess
 
                 if self.pcap_loading_method == 'allocate':
-                    packet_sizes.append(np.int64(packet_size))
+                    packet_sizes.append(packet_size)
 
                 if self.pcap_loading_method == 'quick' and ess_packets_scanned >= max_ess_for_quick:
                     break
@@ -1172,7 +1170,7 @@ class PcapngFileReader(BaseReader):
                 header, packet_data = capture.next()
                 if header is None:
                     return
-                yield packet_data, np.int64(header.getlen())
+                yield packet_data, header.getlen()
         finally:
             capture.close()
 
