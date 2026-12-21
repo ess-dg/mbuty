@@ -49,9 +49,11 @@ import os
 import re
 import sys
 import time
-import h5py
 import numpy as np
-import pandas as pd
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 _workspace = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _workspace not in sys.path:
@@ -203,7 +205,8 @@ class _ReducedBase():
 
         return out
 
-    def get_data_frame(self) -> pd.DataFrame:
+    def get_data_frame(self) -> "pd.DataFrame":
+        import pandas as pd
         return pd.DataFrame(self.matrix)
 
 
@@ -322,6 +325,8 @@ def saveReducedDataToHDF(parameters, events, eventsMON=None, readouts=None,
               f"all False -- nothing to save, skipping reduced file save.{RESET}")
         return None
 
+    import h5py
+
     compressionHDFT = parameters.fileManagement.reducedCompressionHDFT
     compressionHDFL = parameters.fileManagement.reducedCompressionHDFL
 
@@ -409,6 +414,7 @@ def readReducedDataFromHDF(pathAndFileName, showTree=False):
         time.sleep(2)
         sys.exit()
 
+    import h5py
     fid = h5py.File(pathAndFileName, 'r')
 
     mainFolder = list(fid.keys())[0]

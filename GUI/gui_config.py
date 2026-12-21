@@ -344,7 +344,7 @@ config = {
         "parameters.fileManagement.fileName": {
             "label": "Data File Name(s)",
             "type": "multiSelect",
-            "default": ["ESSmask2023.pcapng"], 
+            "default": ["MG_box1data.pcapng"], 
             "dynamicOptions": dataFileOptions,
             "watchKeys": [
                 "parameters.acqMode",
@@ -386,6 +386,14 @@ config = {
             "default": "allocate",
             "dependsOn": ("parameters.acqMode", ["off", "pcap-sync", "pcap-local", "pcap-local-overwrite"]),
             "info": "Controls how memory is allocated when loading PCAP files. 'allocate' is more rigorous, \n'quick' estimates the memory and is faster.",
+        },
+        "parameters.fileManagement.skipEmptyPacketDiagnostics": {
+            "label": "Skip Empty Packet Diagnostics",
+            "type": "bool",
+            "options": ["True", "False"],
+            "default": "False",
+            "dependsOn": ("parameters.acqMode", ["off", "pcap-sync", "pcap-local", "pcap-local-overwrite"]),
+            "info": "True skips IP and heartbeat collection for empty PCAP packets. Packet counts, firmware and instrument checks are retained.",
         },
         "parameters.timeSettings.sortReadoutsByTimeStampsONOFF": {
             "label": "Sort Readouts by Time Stamps",
@@ -431,7 +439,7 @@ config = {
         "parameters.fileManagement.configFileName": {
             "label": "Select Config File",
             "type": "dropdown",
-            "default": "MB_AMOR.json",
+            "default": "MG_BOX.json",
             "optionsFromPath": "parameters.fileManagement.configFilePath",
             "fileTypeFilter": ".json",
             "info": "Must select config file",

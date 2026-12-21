@@ -12,10 +12,18 @@ captures, managing container preallocation and core processing threads.
 import os
 import sys
 import time
+from collections import Counter
 import ipaddress
+import struct
  
 import numpy as np
-import pcapng as pg  # python-pcapng
+
+# firmware, ESS cookie, instrument ID, payload length, ignored flags,
+# pulse high/low words, and previous-pulse high/low words.
+_ESS_COMMON_HEADER = struct.Struct('<B 3x B H 2x I I I I')
+# Source/destination IPv4 addresses followed by source/destination UDP ports.
+_NETWORK_HEADER = struct.Struct('!4s 4s H H')
+
 
 # =============================================================================
 # RUNTIME PATH BOOTSTRAP (Ensures absolute imports always work)
@@ -141,7 +149,7 @@ class BaseReader:
 
         # ---- per-file accumulator lists (consumed by _run_warnings_and_checks) ----
         self._fw_versions_raw = []
-        self._ip_tuples_raw   = []
+        self._connection_keys: list[bytes] = []
 
         # ---- one-shot warning flags -----------------------------------------
         # self._warned_bm = False  # BM data found in ring < 11
@@ -153,6 +161,8 @@ class BaseReader:
         self._remove_other_data_types = True
         # ---- loading method (pcapng only; None for all other sources) -------
         self.pcap_loading_method = None
+        self.skip_empty_packet_diagnostics = False
+        self._skipped_empty_diagnostics = False
         
         # ---- readout containers ---------------------------------------------
         # Intentionally not constructed here. _allocate_all_containers() builds
@@ -166,7 +176,7 @@ class BaseReader:
         self.readouts_skadi         = None
 
         # ---- dual heartbeat timelines ---------------------------------------
-        # heartbeats_all  : pulse_t from every valid ESS header (incl. empty packets)
+        # heartbeats_all  : pulse_t from every header retained for diagnostics
         # heartbeats_data : pulse_t only from packets that carried decoded physics data
         # Both are None until run() completes.
         self.heartbeats_all:  np.ndarray = None
@@ -242,11 +252,10 @@ class BaseReader:
 
           1.  Locates ESS cookie; skips non-ESS blocks.
           2.  Checks cookie position and ICMP flag.
-          3.  Parses common ESS header via extract_common_ess_header().
-          4.  Looks up (single_readout_size, hw) from the instrument registry.
-          5.  Accumulates fw_version, ip_tuple, time_source_byte, instr_id into
-              per-packet arrays — these are consumed by _run_warnings_and_checks().
-          6.  Skips empty packets (payload == 0 bytes); records heartbeat only.
+          3.  Optionally skip empty PCAP packets after recording firmware and ID.
+          4.  Parse remaining headers and collect connection and timing metadata.
+          5.  Track distinct instrument IDs for post-read stream validation.
+          6.  Skip heartbeat-only packets before readout lookup.
           7.  For non-empty packets: validates byte alignment, computes n_readouts,
               applies BM routing conditions, selects destination container and decoder.
           8.  Slices the container write window and calls decoder.decode().
@@ -256,12 +265,15 @@ class BaseReader:
         """
         print('\n', end='')
 
-        out_of_position_counter = np.int64(0)
-        icmp_counter            = np.int64(0)
-        other_counter           = np.int64(0)
+        out_of_position_counter = 0
+        icmp_counter            = 0
+        other_counter           = 0
 
         _heartbeats_all_list  = []
         _heartbeats_data_list = []
+        seen_ids = set()
+        skip_empty = self.skip_empty_packet_diagnostics
+        self._skipped_empty_diagnostics = False
 
         vmm_normal_decoder    = VMMNormalDecoder(self.ns_per_clock_tick, self)
         vmm_clustered_decoder = VMMClusteredDecoder(self.ns_per_clock_tick, self)
@@ -271,6 +283,8 @@ class BaseReader:
         ibm_decoder           = IBMMonitorDecoder(self.ns_per_clock_tick, self)
 
         self._steps_for_progress = max(1, int(self._counter_candidate_packets / 5) + 1)
+        expected_ess_cookie_index = self._main_header_size + 2
+        icmp_ess_cookie_index = expected_ess_cookie_index + 28
 
         for packet_data, packet_length in self._fetch_packets():
 
@@ -289,70 +303,71 @@ class BaseReader:
             # ------------------------------------------------------------------
             # 2. Cookie position check + ICMP gate
             # ------------------------------------------------------------------
-            data_start_idx  = np.int64(self._ess_header_size + (index_ess - 2))
-            icmp_byte_extra = np.int64(28)
             icmp_flag       = False
 
-            if data_start_idx != self._full_header_size:
-                out_of_position_counter += np.int64(1)
-                if data_start_idx == self._full_header_size + icmp_byte_extra:
-                    icmp_counter += np.int64(1)
+            if index_ess != expected_ess_cookie_index:
+                out_of_position_counter += 1
+                if index_ess == icmp_ess_cookie_index:
+                    icmp_counter += 1
                     icmp_flag = True
                 else:
-                    other_counter += np.int64(1)
+                    other_counter += 1
 
             if icmp_flag:
                 continue
 
+            # Truncated captures must follow the normal header handling path.
+            if skip_empty and index_ess >= 1 and len(packet_data) == packet_length:
+                fw_version = packet_data[index_ess - 1]
+                header_size = 30 if fw_version == 0 else 32
+                if packet_length == index_ess - 2 + header_size:
+                    self._fw_versions_raw.append(fw_version)
+                    seen_ids.add(packet_data[index_ess + 3])
+                    self._counter_empty_ess_packets += 1
+                    self._skipped_empty_diagnostics = True
+                    if self._counter_valid_ess_packets % self._steps_for_progress == 0:
+                        self._print_progress()
+                    continue
+
             # ------------------------------------------------------------------
             # 3. Common ESS header decode
             # ------------------------------------------------------------------
-            hdr = self.extract_common_ess_header(packet_data, index_ess)
+            (
+                fw_version,
+                instr_id,
+                ess_length,
+                pulse_t,
+                prev_hi_sec,
+                prev_lo_ticks,
+                data_start_idx,
+            ) = self._unpack_ess_header(packet_data, index_ess)
 
             # Accumulate telemetry parameters dynamically on every valid packet step during decoding
-            self._fw_versions_raw.append(np.int64(hdr['fw_version']))
+            self._fw_versions_raw.append(fw_version)
             # For kafka this is just a simple pass - nothing happens
-            self._process_network_layer(packet_data, index_ess, self._ip_tuples_raw)
+            self._process_network_layer(packet_data, index_ess, self._connection_keys)
 
-            instr_id       = np.int64(hdr['instr_id'])
-            pulse_t        = np.int64(hdr['pulse_time'])
-            prev_pt        = np.int64(hdr['prev_pulse_time'])
-            ess_length     = np.int64(hdr['ess_length'])
-            data_start_idx = np.int64(hdr['data_start_idx'])
-
-            # ------------------------------------------------------------------
-            # 4. Instrument registry lookup
-            # ------------------------------------------------------------------
-            single_readout_size, hw = get_readout_spec(int(instr_id))
-            single_readout_size     = np.int64(single_readout_size)
-
-            # Track known vs unknown IDs for post-read check_valid_data_stream.
-            if hw is not None:
-                self.instr_ids_found.add(int(instr_id))
-            else:
-                self.unknown_instr_ids.add(int(instr_id))
+            seen_ids.add(instr_id)
 
             # ------------------------------------------------------------------
             # 6. Empty-packet gate — heartbeat only
             # ------------------------------------------------------------------
-            payload_bytes = np.int64(packet_length - data_start_idx)
+            payload_bytes = packet_length - data_start_idx
 
             if payload_bytes == 0:
                 self._counter_empty_ess_packets += 1
-                self._dprint(f'empty packet No. {self._counter_empty_ess_packets}')
+                if self.debug:
+                    print(f'empty packet No. {self._counter_empty_ess_packets}')
                 _heartbeats_all_list.append(pulse_t)   # valid ESS header; record for all-HB
                 # Not appended to _heartbeats_data_list — no physics data in this packet.
                 if self._counter_valid_ess_packets % self._steps_for_progress == 0:
-                    percents = int(round(
-                        100.0 * self._counter_valid_ess_packets
-                        / float(max(1, self._counter_candidate_packets)), 1
-                    ))
-                    print('[' + format(percents, '01d') + '%]', end=' ')
+                    self._print_progress()
                 continue
 
             # ------------------------------------------------------------------
             # 7. Byte alignment validation
             # ------------------------------------------------------------------
+            single_readout_size, hw = get_readout_spec(instr_id)
             if payload_bytes % single_readout_size != 0:
                 print(f'\n{ERR}WARNING ---> something wrong with data bytes dimensions {RESET}')
                 time.sleep(1)
@@ -363,19 +378,18 @@ class BaseReader:
             n_readouts = int(payload_bytes // single_readout_size)
             self._total_readout_count += n_readouts
 
-            self._dprint(
-                f'ESS packet length {ess_length} bytes, packetLength {packet_length} bytes, '
-                f'readouts in packet {n_readouts}'
-            )
+            if self.debug:
+                print(
+                    f'ESS packet length {ess_length} bytes, packetLength {packet_length} bytes, '
+                    f'readouts in packet {n_readouts}'
+                )
 
             # ------------------------------------------------------------------
             # 8. Ring extraction for BM routing (first readout byte, all packets
             #    from one device share the same ring so first byte is sufficient)
             # ------------------------------------------------------------------
-            # physical_ring = np.int64(
-            #     int.from_bytes(packet_data[data_start_idx:data_start_idx + 1], byteorder='little')
-            # )
-            # ring = np.int64(physical_ring // 2)
+            # physical_ring = int.from_bytes(packet_data[data_start_idx:data_start_idx + 1], byteorder='little')
+            # ring = physical_ring // 2
 
             # # ------------------------------------------------------------------
             # # 9. BM routing conditions 
@@ -434,16 +448,12 @@ class BaseReader:
                 active_decoder = skadi_decoder
 
             elif hw is None:
-                # Unknown instrID — already added to unknown_instr_ids above.
+                # Unknown instrID will be classified after the loop.
                 # Skip payload; no container write.
                 _heartbeats_all_list.append(pulse_t)   # valid ESS header; record for all-HB
                 # Not appended to _heartbeats_data_list — no data decoded.
                 if self._counter_valid_ess_packets % self._steps_for_progress == 0:
-                    percents = int(round(
-                        100.0 * self._counter_valid_ess_packets
-                        / float(max(1, self._counter_candidate_packets)), 1
-                    ))
-                    print('[' + format(percents, '01d') + '%]', end=' ')
+                    self._print_progress()
                 continue
 
             else:
@@ -453,8 +463,8 @@ class BaseReader:
             # ------------------------------------------------------------------
             # 11. Slice the destination container write window
             # ------------------------------------------------------------------
-            start      = np.int64(dest_container.fill_count)
-            stop       = np.int64(start + n_readouts)
+            start      = dest_container.fill_count
+            stop       = start + n_readouts
             dest_block = dest_container.matrix[start:stop]
 
             # ------------------------------------------------------------------
@@ -463,7 +473,7 @@ class BaseReader:
             #      set here so decode() does not need them as parameters.
             # ------------------------------------------------------------------
             dest_block['pulseT']  = pulse_t
-            dest_block['prevPT']  = prev_pt
+            dest_block['prevPT']  = prev_hi_sec * 1_000_000_000 + round(prev_lo_ticks * self.ns_per_clock_tick)
             
             dest_block['instrID']  = int(instr_id)
             
@@ -494,25 +504,28 @@ class BaseReader:
             # 15. Progress ticker 
             # ------------------------------------------------------------------
             if self._counter_valid_ess_packets % self._steps_for_progress == 0:
-                percents = int(round(
-                    100.0 * self._counter_valid_ess_packets
-                    / float(max(1, self._counter_candidate_packets)), 1
-                ))
-                print('[' + format(percents, '01d') + '%]', end=' ')
+                self._print_progress()
 
         # ---- end of scanner loop ------------------------------------------------
 
         print('[100%]')
+        for instr_id in seen_ids:
+            _, hw = get_readout_spec(instr_id)
+            if hw is None:
+                self.unknown_instr_ids.add(instr_id)
+            else:
+                self.instr_ids_found.add(instr_id)
         
         self._print_data_warnings(out_of_position_counter, icmp_counter, other_counter)
         
-        self._dprint(
-            f'\n All Packets {self._counter_packets}, '
-            f'Candidates for Data {self._counter_candidate_packets} --> '
-            f'Valid ESS {self._counter_valid_ess_packets} '
-            f'(empty {self._counter_empty_ess_packets}), '
-            f'NonESS {self._counter_non_ess_packets}'
-        )
+        if self.debug:
+            print(
+                f'\n All Packets {self._counter_packets}, '
+                f'Candidates for Data {self._counter_candidate_packets} --> '
+                f'Valid ESS {self._counter_valid_ess_packets} '
+                f'(empty {self._counter_empty_ess_packets}), '
+                f'NonESS {self._counter_non_ess_packets}'
+            )
 
         # trim containers
         for c in self._all_containers():
@@ -535,6 +548,11 @@ class BaseReader:
         self.heartbeats_all  = np.array(_heartbeats_all_list,  dtype='int64')
         self.heartbeats_data = np.array(_heartbeats_data_list, dtype='int64')
 
+
+    def _print_progress(self) -> None:
+        total = max(1, self._counter_candidate_packets)
+        percent = int(round(100.0 * self._counter_valid_ess_packets / total, 1))
+        print(f'[{percent}%]', end=' ')
 
     def _print_data_warnings(self, out_of_position_counter, icmp_counter, other_counter) -> None:
         """
@@ -579,7 +597,15 @@ class BaseReader:
         self,
         packet_data: bytes,
         index_ess:   int,
-    ) -> dict:
+    ) -> tuple[int, int, int, int, int, int]:
+        """Return the common header with both pulse timestamps in nanoseconds."""
+        fw, instr, length, pulse, prev_hi, prev_lo, offset = self._unpack_ess_header(packet_data, index_ess)
+        previous = prev_hi * 1_000_000_000 + round(prev_lo * self.ns_per_clock_tick)
+        return fw, instr, length, pulse, previous, offset
+
+    def _unpack_ess_header(
+        self, packet_data: bytes, index_ess: int,
+    ) -> tuple[int, int, int, int, int, int, int]:
         """
         Decode the ESS common header fields that flank the cookie, using
         only relative offsets from index_ess.
@@ -610,18 +636,30 @@ class BaseReader:
  
         Returns
         -------
-        dict with keys:
-            'fw_version'      : int  — firmware version byte
-            'instr_id'        : int  — instrument identifier byte
-            'ess_length'      : int  — ESS payload length in bytes
-            'pulse_time'      : int  — current pulse timestamp (ns, int64)
-            'prev_pulse_time' : int  — previous pulse timestamp (ns, int64)
-            'data_start_idx'  : int  — byte index at which readout payload begins
+        Tuple containing, in order:
+            firmware version, instrument ID, ESS payload length, pulse time,
+            previous pulse seconds and ticks, and the payload start byte index.
         """
-        # ---- firmware version → header size (updated on every packet) -------
-        fw_version = int.from_bytes(
-            packet_data[index_ess - 1 : index_ess], byteorder='little'
-        )
+
+        # Preserve int.from_bytes' behavior for offset-zero cookies and short tails.
+        header_offset = index_ess - 1
+        header_data = packet_data
+        if header_offset < 0:
+            header_data = b'\0' + header_data
+            header_offset = 0
+        header_end = header_offset + _ESS_COMMON_HEADER.size
+        if len(header_data) < header_end:
+            header_data = header_data.ljust(header_end, b'\0')
+
+        (
+            fw_version,
+            instr_id_value,
+            ess_length_value,
+            pulse_hi_sec,
+            pulse_lo_ticks,
+            prev_hi_sec,
+            prev_lo_ticks,
+        ) = _ESS_COMMON_HEADER.unpack_from(header_data, header_offset)
  
         # Always overwrite 
         if fw_version == 0:
@@ -630,47 +668,26 @@ class BaseReader:
             self._ess_header_size = 32
  
         self._full_header_size = self._main_header_size + self._ess_header_size
- 
-        # ---- instrument ID --------------------------------------------------
-        instr_id = np.int64(
-            int.from_bytes(packet_data[index_ess + 3 : index_ess + 4], byteorder='little')
-        )
- 
-        # ---- ESS payload length ---------------------------------------------
-        ess_length = np.int64(
-            int.from_bytes(packet_data[index_ess + 4 : index_ess + 6], byteorder='little')
-        )
- 
+
         # ---- pulse timestamps using high-precision integer arithmetic -------
-        # HIGH words are in whole seconds -> convert straight to integer nanoseconds (x 1_000_000_000)
-        pulse_hi_sec = int.from_bytes(packet_data[index_ess + 8 : index_ess + 12], byteorder='little')
-        pulse_hi     = np.int64(pulse_hi_sec * 1_000_000_000)
- 
-        prev_hi_sec  = int.from_bytes(packet_data[index_ess + 16 : index_ess + 20], byteorder='little')
-        prev_hi      = np.int64(prev_hi_sec * 1_000_000_000)
- 
-        # LOW words are in clock ticks -> multiply by float scalar and round to integer immediately
-        pulse_lo_ticks = int.from_bytes(packet_data[index_ess + 12 : index_ess + 16], byteorder='little')
-        pulse_lo       = np.int64(round(pulse_lo_ticks * self.ns_per_clock_tick))
- 
-        prev_lo_ticks  = int.from_bytes(packet_data[index_ess + 20 : index_ess + 24], byteorder='little')
-        prev_lo        = np.int64(round(prev_lo_ticks * self.ns_per_clock_tick))
- 
+        # HIGH words are in whole seconds -> convert straight to integer nanoseconds (x 1_000_000_000) 
+        # LOW words are in clock ticks -> multiply by float scalar and round to integer immediately 
         # Combine components cleanly using pure integer addition
-        pulse_time      = pulse_hi + pulse_lo
-        prev_pulse_time = prev_hi + prev_lo
+        pulse_time      = pulse_hi_sec * 1_000_000_000 + round(pulse_lo_ticks * self.ns_per_clock_tick)
  
         # ---- data payload start index ---------------------------------------
-        data_start_idx = np.int64(self._ess_header_size + (index_ess - 2))
+        data_start_idx = self._ess_header_size + (index_ess - 2)
  
-        return {
-            'fw_version'      : int(fw_version),
-            'instr_id'        : instr_id,
-            'ess_length'      : ess_length,
-            'pulse_time'      : pulse_time,
-            'prev_pulse_time' : prev_pulse_time,
-            'data_start_idx'  : data_start_idx,
-        }
+        decoded_header = (
+            fw_version,
+            instr_id_value,
+            ess_length_value,
+            pulse_time,
+            prev_hi_sec,
+            prev_lo_ticks,
+            data_start_idx,
+        )
+        return decoded_header
  
     def _check_time_src(self, time_source_byte: int) -> None:
         """
@@ -772,33 +789,34 @@ class BaseReader:
         """
         try:
             # ---- Pass 1: Timing from all packets (including empty) -----------------------
-            try:
-                heartbeats_unique = np.unique(self.heartbeats_all)
+            if not self._skipped_empty_diagnostics:
+                try:
+                    heartbeats_unique = np.unique(self.heartbeats_all)
 
-                delta_time_all    = np.diff(heartbeats_unique - heartbeats_unique[0])
-                idx_nonzero_all   = np.argwhere(delta_time_all > 0)
-                delta_nonzero_all = delta_time_all[idx_nonzero_all]
-                
-                if len(delta_nonzero_all) == 0:
-                    mean_delta_all     = np.nan
-                    variance_delta_all = np.nan
-                    mean_freq_all      = np.nan
-                else:
-                    mean_delta_all     = np.mean(delta_nonzero_all) / 1e9
-                    variance_delta_all = np.var(delta_nonzero_all) / 1e9
-                    mean_freq_all      = 1 / mean_delta_all
+                    delta_time_all    = np.diff(heartbeats_unique - heartbeats_unique[0])
+                    idx_nonzero_all   = np.argwhere(delta_time_all > 0)
+                    delta_nonzero_all = delta_time_all[idx_nonzero_all]
 
-                if np.isnan(mean_delta_all) or mean_delta_all == 0:
-                    print('\nNo Chopper found or all data is in one single Pulse Time')
-                else:
-                    print(
-                        '\nHeartbeats Period     (all unique packets: %d)       '
-                        'is %.6f s (variance %.6f s) --> frequency %.3f Hz'
-                        % (len(delta_nonzero_all) + 1, mean_delta_all, variance_delta_all, mean_freq_all)
-                    )
-            except Exception:
-                print(f'\t {WARN}WARNING: Unable to calculate timing/chopper frequency from all packets!{RESET}')
-                time.sleep(2)
+                    if len(delta_nonzero_all) == 0:
+                        mean_delta_all     = np.nan
+                        variance_delta_all = np.nan
+                        mean_freq_all      = np.nan
+                    else:
+                        mean_delta_all     = np.mean(delta_nonzero_all) / 1e9
+                        variance_delta_all = np.var(delta_nonzero_all) / 1e9
+                        mean_freq_all      = 1 / mean_delta_all
+
+                    if np.isnan(mean_delta_all) or mean_delta_all == 0:
+                        print('\nNo Chopper found or all data is in one single Pulse Time')
+                    else:
+                        print(
+                            '\nHeartbeats Period     (all unique packets: %d)       '
+                            'is %.6f s (variance %.6f s) --> frequency %.3f Hz'
+                            % (len(delta_nonzero_all) + 1, mean_delta_all, variance_delta_all, mean_freq_all)
+                        )
+                except Exception:
+                    print(f'\t {WARN}WARNING: Unable to calculate timing/chopper frequency from all packets!{RESET}')
+                    time.sleep(2)
 
             # ---- Pass 2: Timing from data-carrying (non-empty) packets only --------------
             try:
@@ -859,18 +877,6 @@ class BaseReader:
                 f'\n {WARN}\t Readouts {total_num_readouts}: {valid_tofs} ToFs valid '
                 f'({valid_valid} valid, {valid_prev_p} PrevPulse corrected) - invalid {total_counter_2} {RESET}'
             )
-    # ------------------------------------------------------------------
-    # Debug helper
-    # ------------------------------------------------------------------
- 
-    def _dprint(self, msg: str) -> None:
-        """Conditional debug print"""
-        if self.debug:
-            print(f"{msg}")
-            
-            
-            
-            
 
 class PcapngFileReader(BaseReader):
     """
@@ -902,6 +908,7 @@ class PcapngFileReader(BaseReader):
 
         # ---- pcapng loading strategy ----------------------------------------
         self.pcap_loading_method = parameters.fileManagement.pcapLoadingMethod
+        self.skip_empty_packet_diagnostics = getattr(parameters.fileManagement, 'skipEmptyPacketDiagnostics', False)
         # Valid values: 'allocate' (exact, full scan) and 'quick' (estimated, single-packet scan).
 
         # ---- file path and size ---------------------------------------------
@@ -997,41 +1004,29 @@ class PcapngFileReader(BaseReader):
 
         print('allocating memory...', end='')
 
-        ff      = open(self.file_path, 'rb')
-        scanner = pg.FileScanner(ff)
-
         packet_sizes        = []
         header_resolved     = False
         max_ess_for_quick   = 1
-        ess_packets_scanned = np.int64(0)
+        ess_packets_scanned = 0
 
         # Track the fallback packet marker for time source checking
         self._scan_last_packet_data = None
         self._scan_last_index_ess   = None
 
+        packets = self._fetch_packets()
         try:
-            for block in scanner:
+            for packet_data, packet_size in packets:
 
                 self._counter_packets += 1
                 if self._counter_packets == 4 or self._counter_packets % 5000 == 0:
                     print('.', end='')
 
-                try:
-                    packet_size = block.packet_len
-                    packet_data = block.packet_data
-                except Exception:
-                    self._dprint(
-                        f'--> other packet found No. '
-                        f'{self._counter_packets - self._counter_candidate_packets}'
-                    )
-                    continue
-                
                 self._counter_candidate_packets += 1
                 index_ess = self.locate_ess_cookie(packet_data)
                 if index_ess == -1:
                     continue
 
-                ess_packets_scanned += np.int64(1)
+                ess_packets_scanned += 1
 
                 # Resolve FW version and header size from the first ESS packet only.
                 if not header_resolved:
@@ -1043,7 +1038,7 @@ class PcapngFileReader(BaseReader):
                 self._scan_last_index_ess   = index_ess
 
                 if self.pcap_loading_method == 'allocate':
-                    packet_sizes.append(np.int64(packet_size))
+                    packet_sizes.append(packet_size)
 
                 if self.pcap_loading_method == 'quick' and ess_packets_scanned >= max_ess_for_quick:
                     break
@@ -1052,8 +1047,8 @@ class PcapngFileReader(BaseReader):
             raise SkipFileError(
                 f"{e} (probably file is still being written to / not closed)"
             ) from e
-
-        ff.close()
+        finally:
+            packets.close()
 
         if self.pcap_loading_method == 'allocate':
             sizes_arr      = np.array(packet_sizes, dtype='int64')
@@ -1066,7 +1061,8 @@ class PcapngFileReader(BaseReader):
             self._counter_candidate_packets = self._prealloc_length
             self._counter_packets           = self._prealloc_length
 
-        self._dprint(f'prealloc_length {self._prealloc_length}')
+        if self.debug:
+            print(f'prealloc_length {self._prealloc_length}')
 
     # ------------------------------------------------------------------
     # Network layer extraction and ICMP gate
@@ -1108,82 +1104,58 @@ class PcapngFileReader(BaseReader):
           Src port       : bytes [index_ess-10 : index_ess-8]
           Dst port       : bytes [index_ess-8  : index_ess-6]
  
-        ICMP check:
-          IP protocol byte == 1 means ICMP. The RMM firmware occasionally sends
-          ping packets that embed ESS data but must be discarded. We detect this
-          here so the caller can skip payload extraction cleanly.
- 
         Parameters
         ----------
         packet_data     : raw bytes of the current pcapng block
         index_ess       : byte index returned by locate_ess_cookie()
-        ip_accumulator  : list to which (src_ip, src_port, dst_ip, dst_port)
-                          tuples are appended during the scan pass; consumed
-                          by _print_ip_report() after the scan loop.
+        ip_accumulator  : packed IPv4 address and UDP port pairs in wire order.
         """
-        try:
-            # ---- IPv4 source and destination ------------------------------------
-            src_ip = str(ipaddress.IPv4Address(packet_data[index_ess - 18 : index_ess - 14]))
-            dst_ip = str(ipaddress.IPv4Address(packet_data[index_ess - 14 : index_ess - 10]))
-    
-            # ---- UDP ports ------------------------------------------------------
-            src_port = np.int64(int.from_bytes(packet_data[index_ess - 10 : index_ess - 8], byteorder='big'))
-            dst_port = np.int64(int.from_bytes(packet_data[index_ess - 8  : index_ess - 6], byteorder='big'))
-    
-            # ---- accumulate for post-scan unique-connection report --------------
-            ip_accumulator.append((src_ip, int(src_port), dst_ip, int(dst_port)))
-        except Exception:
-            pass
+        if index_ess < 18:
+            if self.debug:
+                print(f'Not enough bytes before ESS at offset {index_ess} for IP metadata')
+            return
+        ip_accumulator.append(packet_data[index_ess - 18:index_ess - 6])
  
  
-    def _print_ip_report(self, ip_accumulator: list) -> None:
-        """
-        Deduplicate the connection tuples gathered during the scan pass and
-        print the unique-connection map in the original diagnostic format.
- 
-        Called once by _scan_and_allocate() after the scan loop completes.
-        In 'allocate' mode, all candidate packets contribute.
-        In 'quick' mode, only the first valid ESS packet contributes.
-        """
+    def _print_ip_report(self, ip_accumulator: list[bytes]) -> None:
+        """Count packed connections from the read pass and unpack each distinct key once."""
         print("checking IPs:ports ...")
  
-        arr = np.array(
-            [(s_ip, s_p, d_ip, d_p) for s_ip, s_p, d_ip, d_p in ip_accumulator],
-            dtype=[('src_ip', 'U40'), ('src_port', 'i8'),
-                   ('dst_ip', 'U40'), ('dst_port', 'i8')],
-        )
-        unique_rows, counts = np.unique(arr, return_counts=True)
- 
-        for kk, (conn, num) in enumerate(zip(unique_rows, counts)):
+        connections = []
+        for key, count in Counter(ip_accumulator).items():
+            src_ip, dst_ip, src_port, dst_port = _NETWORK_HEADER.unpack(key)
+            conn = (
+                str(ipaddress.IPv4Address(src_ip)), src_port,
+                str(ipaddress.IPv4Address(dst_ip)), dst_port,
+            )
+            connections.append((conn, count))
+        connections.sort()
+        for kk, (conn, num) in enumerate(connections):
+            src_ip, src_port, dst_ip, dst_port = conn
             print(
                 f"\tConnection {kk} found ({num} pkts) --> "
-                f"Source: {conn['src_ip']}:{conn['src_port']} | "
-                f"Dest: {conn['dst_ip']}:{conn['dst_port']}"
+                f"Source: {src_ip}:{src_port} | "
+                f"Dest: {dst_ip}:{dst_port}"
             )
         print()
     
     
     def _fetch_packets(self):
         """
-        Generator: opens the pcapng file and yields (packet_data, packet_length)
-        for every block. Handles network layer IP extraction as a side effect.
-        Consumed by BaseReader._read_packets().
+        Open the capture and yield each packet with its original length.
+        Used by the pre-scan and BaseReader._read_packets().
         """
-        ff      = open(self.file_path, 'rb')
-        scanner = pg.FileScanner(ff)
+        import pcapy
 
+        capture = pcapy.open_offline(self.file_path)
         try:
-            for block in scanner:
-                try:
-                    packet_length = np.int64(block.packet_len)
-                    packet_data   = block.packet_data
-                except Exception:
-                    self._dprint('--> other packet found')
-                    continue
-                
-                yield packet_data, packet_length
+            while True:
+                header, packet_data = capture.next()
+                if header is None:
+                    return
+                yield packet_data, header.getlen()
         finally:
-            ff.close()
+            capture.close()
 
     def _run_warnings_and_checks(self) -> None:
         """
@@ -1202,24 +1174,26 @@ class PcapngFileReader(BaseReader):
             self._check_time_src(ts_byte)
 
         # 3. Deduplicated IP and Port network map report
-        if self._ip_tuples_raw:
-            self._print_ip_report(self._ip_tuples_raw)
+        if self._skipped_empty_diagnostics:
+            print('Empty packets excluded from IP counts and heartbeat timing; full-stream frequency unavailable.')
+        if self._connection_keys:
+            self._print_ip_report(self._connection_keys)
 
         # 4. Valid instrument stream verification lookup
         check_valid_data_stream(self.instr_ids_found, self.unknown_instr_ids)
-        
-        # 5. Match config parameters with actual data 
+
+        # 5. Match config parameters with actual data
         match_data_stream_with_config(self.instrument_name, self.detector_type, self.instr_ids_found)
-        
+
         # 6. Heartbeat timing analysis print out
         self._analyse_heartbeats()
-        
+
         # 7. Global Time-of-Flight validation summary pass
         self._check_invalid_tofs()
-        
+
         # Flush internal telemetry accumulation collections to free memory overhead after validation finishes
         self._fw_versions_raw.clear()
-        self._ip_tuples_raw.clear()
+        self._connection_keys.clear()
            
 # =============================================================================
 # Module-level diagnostic utility functions

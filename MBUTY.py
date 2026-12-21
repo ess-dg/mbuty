@@ -17,7 +17,6 @@ import json
 from pathlib import Path
 from collections import defaultdict
 from types import SimpleNamespace
-import matplotlib.pyplot as plt
 # Ingest new high-performance architecture modules
 from lib.colors import INFO, OK, WARN, ERR, RESET
 import lib.checks_and_helpers as checks
@@ -56,7 +55,9 @@ class MBUTYOrchestrator():
         print('----------------------------------------------------------------------')
         print(f'{INFO}Ciao {user_name}! Welcome to MBUTY 9.0 {RESET}')
         print('----------------------------------------------------------------------')
-        plt.close('all')
+        if self.plottingOnOff != 'gui' and 'matplotlib.pyplot' in sys.modules:
+            import matplotlib.pyplot as plt
+            plt.close('all')
         
         ### check version ###
         checks.checkPythonVersion()
@@ -93,7 +94,7 @@ class MBUTYOrchestrator():
                                          self.parameters.dumpSettings.fileName,
                                          self.parameters.dumpSettings.typeOfCapture,
                                          self.parameters.dumpSettings.quantity,
-                                         1, 0, 
+                                         1, 0,
                                          self.parameters.fileManagement.pathToTshark,
                                          self.parameters.dumpSettings.fileNameOnly)
             self.parameters.fileManagement.fileName = [file_name]
@@ -101,7 +102,7 @@ class MBUTYOrchestrator():
         # sync the data folder from remote computer to local folder 
         elif not self.plottingOnOff == 'gui' and self.parameters.acqMode == 'pcap-sync':
             from lib.terminal import syncData
-            syncData(self.parameters.fileManagement.sourcePath, self.parameters.fileManagement.destPath)   
+            syncData(self.parameters.fileManagement.sourcePath, self.parameters.fileManagement.destPath)
         
  
     def run_pipeline(self) -> None:
@@ -249,8 +250,6 @@ class MBUTYOrchestrator():
             file_name: if provided, use for per-file reduced output naming;
                        if None, use all original filenames (combined mode)
         """
-        from lib.save_reduced_file import saveReducedDataToHDF, prepareReducedFileBaseName
-        
         self.parameters.validateDependencies()
         
         # 2. Detector Pipeline Track Instantiation & Execution Pass via Factory
@@ -271,6 +270,8 @@ class MBUTYOrchestrator():
             self._handle_plotting()
        
         if self.parameters.fileManagement.saveReducedFileONOFF:
+            from lib.save_reduced_file import saveReducedDataToHDF, prepareReducedFileBaseName
+
             # if file_names:
             #     reduced_name = prepareReducedFileBaseName(file_names)
             if isinstance(file_name, (list, tuple)):
@@ -337,7 +338,8 @@ class MBUTYOrchestrator():
                 self.bm_pipeline.plot()
  
         if not dashboard_shown and (self.detector_pipeline or (self.bm_pipeline and self.parameters.MONitor.MONOnOff)): 
-            plt.draw() 
+            import matplotlib.pyplot as plt
+            plt.draw()
             plt.pause(0.1)
             plt.show(block=False)
             input(f"{INFO}\nPress Enter to close all figures...{RESET}")
@@ -521,6 +523,8 @@ if __name__ == '__main__':
     ### type of pcap file loading, prealloc of memeory with allocate or quick, allocate is more rigorous, quick estimates the memory and it is faster 
     parameters.fileManagement.pcapLoadingMethod = 'allocate'
     # parameters.fileManagement.pcapLoadingMethod = 'quick'
+    # Skip IP and heartbeat collection for empty packets, retaining stream validation.
+    parameters.fileManagement.skipEmptyPacketDiagnostics = False
 
     ###############
     ### path to calibration file

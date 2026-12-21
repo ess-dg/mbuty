@@ -8,7 +8,6 @@ Created on Fri Sep  3 11:34:33 2021
 
 ###############################################################################
 
-import numpy as np
 import os
 import sys
 import time 
@@ -72,6 +71,7 @@ class fileManagement():
             self.openMode = 'latest'
             
             self.pcapLoadingMethod = 'allocate'
+            self.skipEmptyPacketDiagnostics = False
             
             self.saveReducedFileONOFF = False
             # Toggle to include readouts/hits in the reduced file

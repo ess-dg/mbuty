@@ -6,7 +6,7 @@ Created on Mon July 20 2026
 
 @author: Sheila Monera Cabarique
 """
-from qtpy.QtCore import Qt, Signal
+from qtpy.QtCore import Signal
 from qtpy.QtWidgets import QWidget, QHBoxLayout, QRadioButton, QButtonGroup
 
 from .info_label import InfoLabel

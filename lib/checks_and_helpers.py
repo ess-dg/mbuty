@@ -6,7 +6,7 @@ Created on Thu Jul  9 11:34:14 2026
 @authors: Francesco Piscitelli
 """
 ###############################################################################
-import importlib.metadata
+from importlib import import_module
 import sys, time
 
 ###############################################################################
@@ -24,22 +24,25 @@ def checkPythonVersion():
 ###############################################################################
 # Checks for installed packages
 ###############################################################################
-def _getInstalledPackages():
-    installed = {dist.name for dist in importlib.metadata.distributions()}
-    return {name.lower().replace('_', '-') for name in installed}
+def _getMissingPackages(required):
+    missing = set()
+    for module, package in required.items():
+        try:
+            import_module(module)
+        except ModuleNotFoundError as exc:
+            if exc.name != module:
+                raise
+            missing.add(package)
+    return missing
 
 
 def checkPackagePcap():
 
-    normalizedInstalled = _getInstalledPackages()
-
-    required = {'python-pcapng'}
-    normalizedRequired = {name.lower().replace('_', '-') for name in required}
-
-    missing = normalizedRequired - normalizedInstalled
+    required = {'pcapy': 'pcapy-ng'}
+    missing = _getMissingPackages(required)
 
     if missing:
-        print('\n \033[1;31mpython-pcapng package missing, install with command: pip install python-pcapng\033[1;37m\n')
+        print('\n \033[1;31mpcapy-ng package missing, install with command: pip install pcapy-ng\033[1;37m\n')
         print(' ---> Exiting ... \n')
         print('------------------------------------------------------------- \n')
         time.sleep(2)
@@ -50,12 +53,12 @@ def checkPackagePcap():
 
 def checkPackageKafka():
 
-    normalizedInstalled = _getInstalledPackages()
-
-    required = {'flatbuffers', 'configargparse', 'confluent-kafka'}
-    normalizedRequired = {name.lower().replace('_', '-') for name in required}
-
-    missing = normalizedRequired - normalizedInstalled
+    required = {
+        'flatbuffers': 'flatbuffers',
+        'configargparse': 'configargparse',
+        'confluent_kafka': 'confluent-kafka',
+    }
+    missing = _getMissingPackages(required)
 
     if missing:
         for pkg in missing:
