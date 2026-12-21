@@ -12,6 +12,8 @@ captures, managing container preallocation and core processing threads.
 import os
 import sys
 import time
+from contextlib import nullcontext
+from collections import Counter
 import ipaddress
 import struct
  
@@ -106,6 +108,7 @@ class BaseReader:
         config: dict,
     ):
         self._parameters = parameters
+        self.profiler = None
 
         # ---- physics / timing -----------------------------------------------
         self.ns_per_clock_tick    = float(parameters.clockTicks.NSperClockTick)
@@ -195,14 +198,26 @@ class BaseReader:
           5. Report instrument IDs found
           6. Returns a dictionary with all the containers
         """
-        self._allocate_all_containers(self._prealloc_length)
-        self._read_packets()
-        self._report_instrument_ids()
-        self._check_time_settings()
-        self._run_warnings_and_checks()
+        with self._profile('allocate readout containers'):
+            self._allocate_all_containers(self._prealloc_length)
+        with self._profile('read and decode packet stream'):
+            self._read_packets()
+        with self._profile('Post-read metadata checks (overall)'):
+            with self._profile('Post-read metadata checks / report instrument IDs'):
+                self._report_instrument_ids()
+            with self._profile('Post-read metadata checks / validate time settings'):
+                self._check_time_settings()
+            with self._profile('Post-read metadata checks / stream diagnostics'):
+                self._run_warnings_and_checks()
         for c in self._all_containers():
-            c.clean_and_sort(self._parameters)
+            with self._profile(f'clean and sort {type(c).__name__}'):
+                c.clean_and_sort(self._parameters)
         return dict(zip(self._CONTAINER_NAMES, self._all_containers()))
+
+    def _profile(self, label: str):
+        if self.profiler is None:
+            return nullcontext()
+        return self.profiler.measure(f'Reader / {label}')
             
     # ------------------------------------------------------------------
     # Private: container allocation
@@ -278,13 +293,21 @@ class BaseReader:
         ibm_decoder           = IBMMonitorDecoder(self.ns_per_clock_tick, self)
 
         self._steps_for_progress = max(1, int(self._counter_candidate_packets / 5) + 1)
+        profile_packet_steps = self.profiler is not None
 
         for packet_data, packet_length in self._fetch_packets():
 
             # ------------------------------------------------------------------
             # 1. ESS cookie location
             # ------------------------------------------------------------------
+            if profile_packet_steps:
+                stage_started = time.perf_counter()
             index_ess = self.locate_ess_cookie(packet_data)
+            if profile_packet_steps:
+                self.profiler.record(
+                    'Reader packet loop / locate ESS cookie',
+                    time.perf_counter() - stage_started
+                )
             if index_ess == -1:
                 self._counter_non_ess_packets += 1
                 continue
@@ -314,12 +337,27 @@ class BaseReader:
             # ------------------------------------------------------------------
             # 3. Common ESS header decode
             # ------------------------------------------------------------------
+            if profile_packet_steps:
+                stage_started = time.perf_counter()
+                substage_started = stage_started
             hdr = self.extract_common_ess_header(packet_data, index_ess)
+            if profile_packet_steps:
+                self.profiler.record(
+                    'Reader / Packet loop / parse ESS header and route instrument / decode common header',
+                    time.perf_counter() - substage_started
+                )
+                substage_started = time.perf_counter()
 
             # Accumulate telemetry parameters dynamically on every valid packet step during decoding
             self._fw_versions_raw.append(hdr['fw_version'])
             # For kafka this is just a simple pass - nothing happens
             self._process_network_layer(packet_data, index_ess, self._ip_tuples_raw)
+            if profile_packet_steps:
+                self.profiler.record(
+                    'Reader / Packet loop / parse ESS header and route instrument / collect firmware and IP metadata',
+                    time.perf_counter() - substage_started
+                )
+                substage_started = time.perf_counter()
 
             instr_id       = hdr['instr_id']
             pulse_t        = hdr['pulse_time']
@@ -338,6 +376,15 @@ class BaseReader:
                 self.instr_ids_found.add(int(instr_id))
             else:
                 self.unknown_instr_ids.add(int(instr_id))
+            if profile_packet_steps:
+                self.profiler.record(
+                    'Reader / Packet loop / parse ESS header and route instrument / lookup and track instrument',
+                    time.perf_counter() - substage_started
+                )
+                self.profiler.record(
+                    'Reader / Packet loop / parse ESS header and route instrument (overall)',
+                    time.perf_counter() - stage_started
+                )
 
             # ------------------------------------------------------------------
             # 6. Empty-packet gate — heartbeat only
@@ -477,12 +524,19 @@ class BaseReader:
             # ------------------------------------------------------------------
             # 12b. Decode readout-level fields into the write window.
             # ------------------------------------------------------------------
+            if profile_packet_steps:
+                stage_started = time.perf_counter()
             active_decoder.decode(
                 packet_data    = packet_data,
                 data_start_idx = data_start_idx,
                 n_readouts     = n_readouts,
                 dest_block     = dest_block,
             )
+            if profile_packet_steps:
+                self.profiler.record(
+                    'Reader packet loop / decode readouts',
+                    time.perf_counter() - stage_started
+                )
 
             # ------------------------------------------------------------------
             # 13. Advance the container write pointer
@@ -927,7 +981,8 @@ class PcapngFileReader(BaseReader):
     
     def run(self) -> None:
         "Allocates memory then runs the main loop"
-        self._scan_and_allocate()
+        with self._profile('PCAP pre-scan and allocation sizing'):
+            self._scan_and_allocate()
         return super().run()
     # ------------------------------------------------------------------
     # Private: validation helpers
@@ -1176,34 +1231,42 @@ class PcapngFileReader(BaseReader):
         diagnostics to run once all file data is completely loaded.
         """
         # 1. Firmware version consistency check across the full file run
-        fw_versions_arr = np.array(self._fw_versions_raw, dtype='int64')
-        if len(fw_versions_arr) > 0:
-            self._check_fw_version_consistency(fw_versions_arr)
+        with self._profile('Post-read metadata checks / stream diagnostics / firmware consistency'):
+            fw_versions_arr = np.array(self._fw_versions_raw, dtype='int64')
+            if len(fw_versions_arr) > 0:
+                self._check_fw_version_consistency(fw_versions_arr)
 
         # 2. Hardware time source flag decoding
-        if self._scan_last_packet_data is not None:
-            ts_byte = int(self._scan_last_packet_data[self._scan_last_index_ess + 7])
-            self._check_time_src(ts_byte)
+        with self._profile('Post-read metadata checks / stream diagnostics / time source'):
+            if self._scan_last_packet_data is not None:
+                ts_byte = int(self._scan_last_packet_data[self._scan_last_index_ess + 7])
+                self._check_time_src(ts_byte)
 
         # 3. Deduplicated IP and Port network map report
-        if self._ip_tuples_raw:
-            self._print_ip_report(self._ip_tuples_raw)
+        with self._profile('Post-read metadata checks / stream diagnostics / IP report'):
+            if self._ip_tuples_raw:
+                self._print_ip_report(self._ip_tuples_raw)
 
         # 4. Valid instrument stream verification lookup
-        check_valid_data_stream(self.instr_ids_found, self.unknown_instr_ids)
-        
-        # 5. Match config parameters with actual data 
-        match_data_stream_with_config(self.instrument_name, self.detector_type, self.instr_ids_found)
-        
+        with self._profile('Post-read metadata checks / stream diagnostics / validate instrument IDs'):
+            check_valid_data_stream(self.instr_ids_found, self.unknown_instr_ids)
+
+        # 5. Match config parameters with actual data
+        with self._profile('Post-read metadata checks / stream diagnostics / match config'):
+            match_data_stream_with_config(self.instrument_name, self.detector_type, self.instr_ids_found)
+
         # 6. Heartbeat timing analysis print out
-        self._analyse_heartbeats()
-        
+        with self._profile('Post-read metadata checks / stream diagnostics / heartbeat analysis'):
+            self._analyse_heartbeats()
+
         # 7. Global Time-of-Flight validation summary pass
-        self._check_invalid_tofs()
-        
+        with self._profile('Post-read metadata checks / stream diagnostics / validate ToFs'):
+            self._check_invalid_tofs()
+
         # Flush internal telemetry accumulation collections to free memory overhead after validation finishes
-        self._fw_versions_raw.clear()
-        self._ip_tuples_raw.clear()
+        with self._profile('Post-read metadata checks / stream diagnostics / clear telemetry'):
+            self._fw_versions_raw.clear()
+            self._ip_tuples_raw.clear()
            
 # =============================================================================
 # Module-level diagnostic utility functions
