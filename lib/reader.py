@@ -442,7 +442,7 @@ class BaseReader:
                 if self._counter_valid_ess_packets % self._steps_for_progress == 0:
                     percents = int(round(
                         100.0 * self._counter_valid_ess_packets
-                        / float(max(1, self._counter_candidate_packets)), 1
+                        / max(1, self._counter_candidate_packets), 1
                     ))
                     print('[' + format(percents, '01d') + '%]', end=' ')
                 continue
@@ -536,7 +536,7 @@ class BaseReader:
                 if self._counter_valid_ess_packets % self._steps_for_progress == 0:
                     percents = int(round(
                         100.0 * self._counter_valid_ess_packets
-                        / float(max(1, self._counter_candidate_packets)), 1
+                        / max(1, self._counter_candidate_packets), 1
                     ))
                     print('[' + format(percents, '01d') + '%]', end=' ')
                 continue
@@ -596,7 +596,7 @@ class BaseReader:
             if self._counter_valid_ess_packets % self._steps_for_progress == 0:
                 percents = int(round(
                     100.0 * self._counter_valid_ess_packets
-                    / float(max(1, self._counter_candidate_packets)), 1
+                    / max(1, self._counter_candidate_packets), 1
                 ))
                 print('[' + format(percents, '01d') + '%]', end=' ')
 
@@ -751,34 +751,21 @@ class BaseReader:
             self._ess_header_size = 32
  
         self._full_header_size = self._main_header_size + self._ess_header_size
- 
-        instr_id = instr_id_value
- 
-        ess_length = ess_length_value
- 
+
         # ---- pulse timestamps using high-precision integer arithmetic -------
-        # HIGH words are in whole seconds -> convert straight to integer nanoseconds (x 1_000_000_000)
-        pulse_hi     = pulse_hi_sec * 1_000_000_000
- 
-        prev_hi      = prev_hi_sec * 1_000_000_000
- 
-        # LOW words are in clock ticks -> multiply by float scalar and round to integer immediately
-        ns_per_clock_tick = self.ns_per_clock_tick
-        pulse_lo       = round(pulse_lo_ticks * ns_per_clock_tick)
- 
-        prev_lo        = round(prev_lo_ticks * ns_per_clock_tick)
- 
+        # HIGH words are in whole seconds -> convert straight to integer nanoseconds (x 1_000_000_000) 
+        # LOW words are in clock ticks -> multiply by float scalar and round to integer immediately 
         # Combine components cleanly using pure integer addition
-        pulse_time      = pulse_hi + pulse_lo
-        prev_pulse_time = prev_hi + prev_lo
+        pulse_time      = pulse_hi_sec * 1_000_000_000 + round(pulse_lo_ticks * self.ns_per_clock_tick)
+        prev_pulse_time = prev_hi_sec * 1_000_000_000 + round(prev_lo_ticks * self.ns_per_clock_tick)
  
         # ---- data payload start index ---------------------------------------
         data_start_idx = self._ess_header_size + (index_ess - 2)
  
         decoded_header = (
             fw_version,
-            instr_id,
-            ess_length,
+            instr_id_value,
+            ess_length_value,
             pulse_time,
             prev_pulse_time,
             data_start_idx,

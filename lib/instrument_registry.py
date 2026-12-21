@@ -69,7 +69,7 @@ INSTRUMENTS = {
 
 def get_info(instr_id: int) -> dict | None:
     """Return a copy of the registry entry for instr_id, or None if unknown."""
-    entry = INSTRUMENTS.get(int(instr_id))
+    entry = INSTRUMENTS.get(instr_id)
     return dict(entry) if entry is not None else None
 
 
@@ -84,7 +84,7 @@ def get_id_from_name(name: str) -> int | None:
 
 def get_readout_spec(instr_id: int) -> tuple[int, str | None]:
     """Return (bytes_per_readout, hw) for the given instrument ID."""
-    entry = INSTRUMENTS.get(int(instr_id))
+    entry = INSTRUMENTS.get(instr_id)
     if entry is not None:
         return entry['bytes'], entry['hw']
     return 20, None
