@@ -553,6 +553,8 @@ if __name__ == '__main__':
     ### type of pcap file loading, prealloc of memeory with allocate or quick, allocate is more rigorous, quick estimates the memory and it is faster 
     parameters.fileManagement.pcapLoadingMethod = 'allocate'
     # parameters.fileManagement.pcapLoadingMethod = 'quick'
+    # Skip IP and heartbeat collection for empty packets, retaining stream validation.
+    parameters.fileManagement.skipEmptyPacketDiagnostics = False
 
     ###############
     ### path to calibration file

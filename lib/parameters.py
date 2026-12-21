@@ -72,6 +72,7 @@ class fileManagement():
             self.openMode = 'latest'
             
             self.pcapLoadingMethod = 'allocate'
+            self.skipEmptyPacketDiagnostics = False
             
             self.saveReducedFileONOFF = False
             # Toggle to include readouts/hits in the reduced file

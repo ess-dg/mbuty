@@ -33,7 +33,7 @@ _PACKET_PROFILE_LABELS = (
     'Reader / Packet loop / parse ESS header and route instrument / calculate timestamps and payload offset',
     'Reader / Packet loop / parse ESS header and route instrument / collect firmware version',
     'Reader / Packet loop / parse ESS header and route instrument / collect IP metadata',
-    'Reader / Packet loop / parse ESS header and route instrument / registry lookup',
+    'Reader / Packet loop / non-empty packet registry lookup',
     'Reader / Packet loop / parse ESS header and route instrument / track instrument ID',
     'Reader / Packet loop / decode readouts',
 )
@@ -188,6 +188,8 @@ class BaseReader:
         self._remove_other_data_types = True
         # ---- loading method (pcapng only; None for all other sources) -------
         self.pcap_loading_method = None
+        self.skip_empty_packet_diagnostics = False
+        self._skipped_empty_diagnostics = False
         
         # ---- readout containers ---------------------------------------------
         # Intentionally not constructed here. _allocate_all_containers() builds
@@ -201,7 +203,7 @@ class BaseReader:
         self.readouts_skadi         = None
 
         # ---- dual heartbeat timelines ---------------------------------------
-        # heartbeats_all  : pulse_t from every valid ESS header (incl. empty packets)
+        # heartbeats_all  : pulse_t from every header retained for diagnostics
         # heartbeats_data : pulse_t only from packets that carried decoded physics data
         # Both are None until run() completes.
         self.heartbeats_all:  np.ndarray = None
@@ -307,11 +309,10 @@ class BaseReader:
 
           1.  Locates ESS cookie; skips non-ESS blocks.
           2.  Checks cookie position and ICMP flag.
-          3.  Parses common ESS header via extract_common_ess_header().
-          4.  Looks up (single_readout_size, hw) from the instrument registry.
-          5.  Accumulates fw_version, ip_tuple, time_source_byte, instr_id into
-              per-packet arrays — these are consumed by _run_warnings_and_checks().
-          6.  Skips empty packets (payload == 0 bytes); records heartbeat only.
+          3.  Optionally skip empty PCAP packets after recording firmware and ID.
+          4.  Parse remaining headers and collect connection and timing metadata.
+          5.  Track distinct instrument IDs for post-read stream validation.
+          6.  Skip heartbeat-only packets before readout lookup.
           7.  For non-empty packets: validates byte alignment, computes n_readouts,
               applies BM routing conditions, selects destination container and decoder.
           8.  Slices the container write window and calls decoder.decode().
@@ -327,6 +328,9 @@ class BaseReader:
 
         _heartbeats_all_list  = []
         _heartbeats_data_list = []
+        seen_ids = set()
+        skip_empty = self.skip_empty_packet_diagnostics
+        self._skipped_empty_diagnostics = False
 
         vmm_normal_decoder    = VMMNormalDecoder(self.ns_per_clock_tick, self)
         vmm_clustered_decoder = VMMClusteredDecoder(self.ns_per_clock_tick, self)
@@ -380,6 +384,19 @@ class BaseReader:
             if icmp_flag:
                 continue
 
+            # Truncated captures must follow the normal header handling path.
+            if skip_empty and index_ess >= 1 and len(packet_data) == packet_length:
+                fw_version = packet_data[index_ess - 1]
+                header_size = 30 if fw_version == 0 else 32
+                if packet_length == index_ess - 2 + header_size:
+                    self._fw_versions_raw.append(fw_version)
+                    seen_ids.add(packet_data[index_ess + 3])
+                    self._counter_empty_ess_packets += 1
+                    self._skipped_empty_diagnostics = True
+                    if self._counter_valid_ess_packets % self._steps_for_progress == 0:
+                        self._print_progress()
+                    continue
+
             # ------------------------------------------------------------------
             # 3. Common ESS header decode
             # ------------------------------------------------------------------
@@ -390,9 +407,10 @@ class BaseReader:
                 instr_id,
                 ess_length,
                 pulse_t,
-                prev_pt,
+                prev_hi_sec,
+                prev_lo_ticks,
                 data_start_idx,
-            ) = self.extract_common_ess_header(packet_data, index_ess)
+            ) = self._unpack_ess_header(packet_data, index_ess)
             if profile_packet_steps:
                 substage_started = time.perf_counter()
 
@@ -409,20 +427,7 @@ class BaseReader:
                 profile_calls[_PROFILE_IP_METADATA] += 1
                 substage_started = time.perf_counter()
 
-            # ------------------------------------------------------------------
-            # 4. Instrument registry lookup
-            # ------------------------------------------------------------------
-            single_readout_size, hw = get_readout_spec(instr_id)
-            if profile_packet_steps:
-                profile_durations[_PROFILE_REGISTRY_LOOKUP] += time.perf_counter() - substage_started
-                profile_calls[_PROFILE_REGISTRY_LOOKUP] += 1
-                substage_started = time.perf_counter()
-
-            # Track known vs unknown IDs for post-read check_valid_data_stream.
-            if hw is not None:
-                self.instr_ids_found.add(instr_id)
-            else:
-                self.unknown_instr_ids.add(instr_id)
+            seen_ids.add(instr_id)
             if profile_packet_steps:
                 profile_durations[_PROFILE_INSTRUMENT_ID] += time.perf_counter() - substage_started
                 profile_calls[_PROFILE_INSTRUMENT_ID] += 1
@@ -441,16 +446,18 @@ class BaseReader:
                 _heartbeats_all_list.append(pulse_t)   # valid ESS header; record for all-HB
                 # Not appended to _heartbeats_data_list — no physics data in this packet.
                 if self._counter_valid_ess_packets % self._steps_for_progress == 0:
-                    percents = int(round(
-                        100.0 * self._counter_valid_ess_packets
-                        / max(1, self._counter_candidate_packets), 1
-                    ))
-                    print('[' + format(percents, '01d') + '%]', end=' ')
+                    self._print_progress()
                 continue
 
             # ------------------------------------------------------------------
             # 7. Byte alignment validation
             # ------------------------------------------------------------------
+            if profile_packet_steps:
+                stage_started = time.perf_counter()
+            single_readout_size, hw = get_readout_spec(instr_id)
+            if profile_packet_steps:
+                profile_durations[_PROFILE_REGISTRY_LOOKUP] += time.perf_counter() - stage_started
+                profile_calls[_PROFILE_REGISTRY_LOOKUP] += 1
             if payload_bytes % single_readout_size != 0:
                 print(f'\n{ERR}WARNING ---> something wrong with data bytes dimensions {RESET}')
                 time.sleep(1)
@@ -531,16 +538,12 @@ class BaseReader:
                 active_decoder = skadi_decoder
 
             elif hw is None:
-                # Unknown instrID — already added to unknown_instr_ids above.
+                # Unknown instrID will be classified after the loop.
                 # Skip payload; no container write.
                 _heartbeats_all_list.append(pulse_t)   # valid ESS header; record for all-HB
                 # Not appended to _heartbeats_data_list — no data decoded.
                 if self._counter_valid_ess_packets % self._steps_for_progress == 0:
-                    percents = int(round(
-                        100.0 * self._counter_valid_ess_packets
-                        / max(1, self._counter_candidate_packets), 1
-                    ))
-                    print('[' + format(percents, '01d') + '%]', end=' ')
+                    self._print_progress()
                 continue
 
             else:
@@ -560,7 +563,7 @@ class BaseReader:
             #      set here so decode() does not need them as parameters.
             # ------------------------------------------------------------------
             dest_block['pulseT']  = pulse_t
-            dest_block['prevPT']  = prev_pt
+            dest_block['prevPT']  = prev_hi_sec * 1_000_000_000 + round(prev_lo_ticks * self.ns_per_clock_tick)
             
             dest_block['instrID']  = int(instr_id)
             
@@ -596,15 +599,17 @@ class BaseReader:
             # 15. Progress ticker 
             # ------------------------------------------------------------------
             if self._counter_valid_ess_packets % self._steps_for_progress == 0:
-                percents = int(round(
-                    100.0 * self._counter_valid_ess_packets
-                    / max(1, self._counter_candidate_packets), 1
-                ))
-                print('[' + format(percents, '01d') + '%]', end=' ')
+                self._print_progress()
 
         # ---- end of scanner loop ------------------------------------------------
 
         print('[100%]')
+        for instr_id in seen_ids:
+            _, hw = get_readout_spec(instr_id)
+            if hw is None:
+                self.unknown_instr_ids.add(instr_id)
+            else:
+                self.instr_ids_found.add(instr_id)
         
         self._print_data_warnings(out_of_position_counter, icmp_counter, other_counter)
         
@@ -638,6 +643,11 @@ class BaseReader:
         self.heartbeats_all  = np.array(_heartbeats_all_list,  dtype='int64')
         self.heartbeats_data = np.array(_heartbeats_data_list, dtype='int64')
 
+
+    def _print_progress(self) -> None:
+        total = max(1, self._counter_candidate_packets)
+        percent = int(round(100.0 * self._counter_valid_ess_packets / total, 1))
+        print(f'[{percent}%]', end=' ')
 
     def _print_data_warnings(self, out_of_position_counter, icmp_counter, other_counter) -> None:
         """
@@ -683,6 +693,14 @@ class BaseReader:
         packet_data: bytes,
         index_ess:   int,
     ) -> tuple[int, int, int, int, int, int]:
+        """Return the common header with both pulse timestamps in nanoseconds."""
+        fw, instr, length, pulse, prev_hi, prev_lo, offset = self._unpack_ess_header(packet_data, index_ess)
+        previous = prev_hi * 1_000_000_000 + round(prev_lo * self.ns_per_clock_tick)
+        return fw, instr, length, pulse, previous, offset
+
+    def _unpack_ess_header(
+        self, packet_data: bytes, index_ess: int,
+    ) -> tuple[int, int, int, int, int, int, int]:
         """
         Decode the ESS common header fields that flank the cookie, using
         only relative offsets from index_ess.
@@ -715,7 +733,7 @@ class BaseReader:
         -------
         Tuple containing, in order:
             firmware version, instrument ID, ESS payload length, pulse time,
-            previous pulse time, and the payload start byte index.
+            previous pulse seconds and ticks, and the payload start byte index.
         """
         profile_durations = self._packet_profile_durations
         profile_calls = self._packet_profile_calls
@@ -760,7 +778,6 @@ class BaseReader:
         # LOW words are in clock ticks -> multiply by float scalar and round to integer immediately 
         # Combine components cleanly using pure integer addition
         pulse_time      = pulse_hi_sec * 1_000_000_000 + round(pulse_lo_ticks * self.ns_per_clock_tick)
-        prev_pulse_time = prev_hi_sec * 1_000_000_000 + round(prev_lo_ticks * self.ns_per_clock_tick)
  
         # ---- data payload start index ---------------------------------------
         data_start_idx = self._ess_header_size + (index_ess - 2)
@@ -770,7 +787,8 @@ class BaseReader:
             instr_id_value,
             ess_length_value,
             pulse_time,
-            prev_pulse_time,
+            prev_hi_sec,
+            prev_lo_ticks,
             data_start_idx,
         )
         if profile_header_steps:
@@ -878,33 +896,34 @@ class BaseReader:
         """
         try:
             # ---- Pass 1: Timing from all packets (including empty) -----------------------
-            try:
-                heartbeats_unique = np.unique(self.heartbeats_all)
+            if not self._skipped_empty_diagnostics:
+                try:
+                    heartbeats_unique = np.unique(self.heartbeats_all)
 
-                delta_time_all    = np.diff(heartbeats_unique - heartbeats_unique[0])
-                idx_nonzero_all   = np.argwhere(delta_time_all > 0)
-                delta_nonzero_all = delta_time_all[idx_nonzero_all]
-                
-                if len(delta_nonzero_all) == 0:
-                    mean_delta_all     = np.nan
-                    variance_delta_all = np.nan
-                    mean_freq_all      = np.nan
-                else:
-                    mean_delta_all     = np.mean(delta_nonzero_all) / 1e9
-                    variance_delta_all = np.var(delta_nonzero_all) / 1e9
-                    mean_freq_all      = 1 / mean_delta_all
+                    delta_time_all    = np.diff(heartbeats_unique - heartbeats_unique[0])
+                    idx_nonzero_all   = np.argwhere(delta_time_all > 0)
+                    delta_nonzero_all = delta_time_all[idx_nonzero_all]
 
-                if np.isnan(mean_delta_all) or mean_delta_all == 0:
-                    print('\nNo Chopper found or all data is in one single Pulse Time')
-                else:
-                    print(
-                        '\nHeartbeats Period     (all unique packets: %d)       '
-                        'is %.6f s (variance %.6f s) --> frequency %.3f Hz'
-                        % (len(delta_nonzero_all) + 1, mean_delta_all, variance_delta_all, mean_freq_all)
-                    )
-            except Exception:
-                print(f'\t {WARN}WARNING: Unable to calculate timing/chopper frequency from all packets!{RESET}')
-                time.sleep(2)
+                    if len(delta_nonzero_all) == 0:
+                        mean_delta_all     = np.nan
+                        variance_delta_all = np.nan
+                        mean_freq_all      = np.nan
+                    else:
+                        mean_delta_all     = np.mean(delta_nonzero_all) / 1e9
+                        variance_delta_all = np.var(delta_nonzero_all) / 1e9
+                        mean_freq_all      = 1 / mean_delta_all
+
+                    if np.isnan(mean_delta_all) or mean_delta_all == 0:
+                        print('\nNo Chopper found or all data is in one single Pulse Time')
+                    else:
+                        print(
+                            '\nHeartbeats Period     (all unique packets: %d)       '
+                            'is %.6f s (variance %.6f s) --> frequency %.3f Hz'
+                            % (len(delta_nonzero_all) + 1, mean_delta_all, variance_delta_all, mean_freq_all)
+                        )
+                except Exception:
+                    print(f'\t {WARN}WARNING: Unable to calculate timing/chopper frequency from all packets!{RESET}')
+                    time.sleep(2)
 
             # ---- Pass 2: Timing from data-carrying (non-empty) packets only --------------
             try:
@@ -996,6 +1015,7 @@ class PcapngFileReader(BaseReader):
 
         # ---- pcapng loading strategy ----------------------------------------
         self.pcap_loading_method = parameters.fileManagement.pcapLoadingMethod
+        self.skip_empty_packet_diagnostics = getattr(parameters.fileManagement, 'skipEmptyPacketDiagnostics', False)
         # Valid values: 'allocate' (exact, full scan) and 'quick' (estimated, single-packet scan).
 
         # ---- file path and size ---------------------------------------------
@@ -1263,6 +1283,8 @@ class PcapngFileReader(BaseReader):
 
         # 3. Deduplicated IP and Port network map report
         with self._profile('Post-read metadata checks / stream diagnostics / IP report'):
+            if self._skipped_empty_diagnostics:
+                print('Empty packets excluded from IP counts and heartbeat timing; full-stream frequency unavailable.')
             if self._connection_keys:
                 self._print_ip_report(self._connection_keys)
 

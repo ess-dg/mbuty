@@ -387,6 +387,14 @@ config = {
             "dependsOn": ("parameters.acqMode", ["off", "pcap-sync", "pcap-local", "pcap-local-overwrite"]),
             "info": "Controls how memory is allocated when loading PCAP files. 'allocate' is more rigorous, \n'quick' estimates the memory and is faster.",
         },
+        "parameters.fileManagement.skipEmptyPacketDiagnostics": {
+            "label": "Skip Empty Packet Diagnostics",
+            "type": "bool",
+            "options": ["True", "False"],
+            "default": "False",
+            "dependsOn": ("parameters.acqMode", ["off", "pcap-sync", "pcap-local", "pcap-local-overwrite"]),
+            "info": "True skips IP and heartbeat collection for empty PCAP packets. Packet counts, firmware and instrument checks are retained.",
+        },
         "parameters.timeSettings.sortReadoutsByTimeStampsONOFF": {
             "label": "Sort Readouts by Time Stamps",
             "type": "bool",
