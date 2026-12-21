@@ -340,7 +340,14 @@ class BaseReader:
             if profile_packet_steps:
                 stage_started = time.perf_counter()
                 substage_started = stage_started
-            hdr = self.extract_common_ess_header(packet_data, index_ess)
+            (
+                fw_version,
+                instr_id,
+                ess_length,
+                pulse_t,
+                prev_pt,
+                data_start_idx,
+            ) = self.extract_common_ess_header(packet_data, index_ess)
             if profile_packet_steps:
                 self.profiler.record(
                     'Reader / Packet loop / parse ESS header and route instrument / decode common header',
@@ -349,7 +356,7 @@ class BaseReader:
                 substage_started = time.perf_counter()
 
             # Accumulate telemetry parameters dynamically on every valid packet step during decoding
-            self._fw_versions_raw.append(hdr['fw_version'])
+            self._fw_versions_raw.append(fw_version)
             if profile_packet_steps:
                 self.profiler.record(
                     'Reader / Packet loop / parse ESS header and route instrument / collect firmware version',
@@ -365,23 +372,16 @@ class BaseReader:
                 )
                 substage_started = time.perf_counter()
 
-            instr_id       = hdr['instr_id']
-            pulse_t        = hdr['pulse_time']
-            prev_pt        = hdr['prev_pulse_time']
-            ess_length     = hdr['ess_length']
-            data_start_idx = hdr['data_start_idx']
-
             # ------------------------------------------------------------------
             # 4. Instrument registry lookup
             # ------------------------------------------------------------------
-            single_readout_size, hw = get_readout_spec(int(instr_id))
-            single_readout_size     = single_readout_size
+            single_readout_size, hw = get_readout_spec(instr_id)
 
             # Track known vs unknown IDs for post-read check_valid_data_stream.
             if hw is not None:
-                self.instr_ids_found.add(int(instr_id))
+                self.instr_ids_found.add(instr_id)
             else:
-                self.unknown_instr_ids.add(int(instr_id))
+                self.unknown_instr_ids.add(instr_id)
             if profile_packet_steps:
                 self.profiler.record(
                     'Reader / Packet loop / parse ESS header and route instrument / lookup and track instrument',
@@ -644,7 +644,7 @@ class BaseReader:
         self,
         packet_data: bytes,
         index_ess:   int,
-    ) -> dict:
+    ) -> tuple[int, int, int, int, int, int]:
         """
         Decode the ESS common header fields that flank the cookie, using
         only relative offsets from index_ess.
@@ -675,13 +675,9 @@ class BaseReader:
  
         Returns
         -------
-        dict with keys:
-            'fw_version'      : int  — firmware version byte
-            'instr_id'        : int  — instrument identifier byte
-            'ess_length'      : int  — ESS payload length in bytes
-            'pulse_time'      : int  — current pulse timestamp (ns, int64)
-            'prev_pulse_time' : int  — previous pulse timestamp (ns, int64)
-            'data_start_idx'  : int  — byte index at which readout payload begins
+        Tuple containing, in order:
+            firmware version, instrument ID, ESS payload length, pulse time,
+            previous pulse time, and the payload start byte index.
         """
         # Preserve int.from_bytes' behavior for offset-zero cookies and short tails.
         header_offset = index_ess - 1
@@ -733,14 +729,14 @@ class BaseReader:
         # ---- data payload start index ---------------------------------------
         data_start_idx = self._ess_header_size + (index_ess - 2)
  
-        return {
-            'fw_version'      : int(fw_version),
-            'instr_id'        : instr_id,
-            'ess_length'      : ess_length,
-            'pulse_time'      : pulse_time,
-            'prev_pulse_time' : prev_pulse_time,
-            'data_start_idx'  : data_start_idx,
-        }
+        return (
+            fw_version,
+            instr_id,
+            ess_length,
+            pulse_time,
+            prev_pulse_time,
+            data_start_idx,
+        )
  
     def _check_time_src(self, time_source_byte: int) -> None:
         """
