@@ -70,7 +70,10 @@ class readouts():
         whether to print a trimming message).
         """
         had_slack = self.fill_count < len(self.matrix)
-        self.matrix = self.matrix[:self.fill_count]
+        if self.fill_count == 0:
+            self.matrix = np.empty(0, dtype=self.matrix.dtype)
+        else:
+            self.matrix = self.matrix[:self.fill_count]
         return had_slack
     
     def get_data_frame(self) -> "pd.DataFrame":
