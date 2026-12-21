@@ -1143,18 +1143,13 @@ class PcapngFileReader(BaseReader):
         """
         print("checking IPs:ports ...")
  
-        arr = np.array(
-            [(s_ip, s_p, d_ip, d_p) for s_ip, s_p, d_ip, d_p in ip_accumulator],
-            dtype=[('src_ip', 'U40'), ('src_port', 'i8'),
-                   ('dst_ip', 'U40'), ('dst_port', 'i8')],
-        )
-        unique_rows, counts = np.unique(arr, return_counts=True)
- 
-        for kk, (conn, num) in enumerate(zip(unique_rows, counts)):
+        connection_counts = Counter(ip_accumulator)
+        for kk, (conn, num) in enumerate(sorted(connection_counts.items())):
+            src_ip, src_port, dst_ip, dst_port = conn
             print(
                 f"\tConnection {kk} found ({num} pkts) --> "
-                f"Source: {conn['src_ip']}:{conn['src_port']} | "
-                f"Dest: {conn['dst_ip']}:{conn['dst_port']}"
+                f"Source: {src_ip}:{src_port} | "
+                f"Dest: {dst_ip}:{dst_port}"
             )
         print()
     
