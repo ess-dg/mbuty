@@ -26,6 +26,29 @@ _ESS_COMMON_HEADER = struct.Struct('<B 3x B H 2x I I I I')
 # Source/destination IPv4 addresses followed by source/destination UDP ports.
 _NETWORK_HEADER = struct.Struct('!4s 4s H H')
 
+_PACKET_PROFILE_LABELS = (
+    'Reader / Packet loop / locate ESS cookie',
+    'Reader / Packet loop / parse ESS header and route instrument (overall)',
+    'Reader / Packet loop / parse ESS header and route instrument / header framing and unpack',
+    'Reader / Packet loop / parse ESS header and route instrument / calculate timestamps and payload offset',
+    'Reader / Packet loop / parse ESS header and route instrument / collect firmware version',
+    'Reader / Packet loop / parse ESS header and route instrument / collect IP metadata',
+    'Reader / Packet loop / parse ESS header and route instrument / registry lookup',
+    'Reader / Packet loop / parse ESS header and route instrument / track instrument ID',
+    'Reader / Packet loop / decode readouts',
+)
+(
+    _PROFILE_COOKIE,
+    _PROFILE_PARSE_OVERALL,
+    _PROFILE_HEADER_UNPACK,
+    _PROFILE_TIMESTAMP_CALCULATION,
+    _PROFILE_FIRMWARE,
+    _PROFILE_IP_METADATA,
+    _PROFILE_REGISTRY_LOOKUP,
+    _PROFILE_INSTRUMENT_ID,
+    _PROFILE_READOUT_DECODE,
+) = range(len(_PACKET_PROFILE_LABELS))
+
 # =============================================================================
 # RUNTIME PATH BOOTSTRAP (Ensures absolute imports always work)
 # =============================================================================
@@ -109,6 +132,8 @@ class BaseReader:
     ):
         self._parameters = parameters
         self.profiler = None
+        self._packet_profile_durations = None
+        self._packet_profile_calls = None
 
         # ---- physics / timing -----------------------------------------------
         self.ns_per_clock_tick    = float(parameters.clockTicks.NSperClockTick)
@@ -200,8 +225,11 @@ class BaseReader:
         """
         with self._profile('allocate readout containers'):
             self._allocate_all_containers(self._prealloc_length)
-        with self._profile('read and decode packet stream'):
-            self._read_packets()
+        try:
+            with self._profile('read and decode packet stream'):
+                self._read_packets()
+        finally:
+            self._flush_packet_profile()
         with self._profile('Post-read metadata checks (overall)'):
             with self._profile('Post-read metadata checks / report instrument IDs'):
                 self._report_instrument_ids()
@@ -218,6 +246,21 @@ class BaseReader:
         if self.profiler is None:
             return nullcontext()
         return self.profiler.measure(f'Reader / {label}')
+
+    def _flush_packet_profile(self) -> None:
+        if self.profiler is None or self._packet_profile_durations is None:
+            return
+
+        for label, duration, calls in zip(
+            _PACKET_PROFILE_LABELS,
+            self._packet_profile_durations,
+            self._packet_profile_calls,
+        ):
+            if calls:
+                self.profiler.record(label, duration, calls)
+
+        self._packet_profile_durations = None
+        self._packet_profile_calls = None
             
     # ------------------------------------------------------------------
     # Private: container allocation
@@ -294,6 +337,13 @@ class BaseReader:
 
         self._steps_for_progress = max(1, int(self._counter_candidate_packets / 5) + 1)
         profile_packet_steps = self.profiler is not None
+        expected_ess_cookie_index = self._main_header_size + 2
+        icmp_ess_cookie_index = expected_ess_cookie_index + 28
+        if profile_packet_steps:
+            self._packet_profile_durations = [0.0] * len(_PACKET_PROFILE_LABELS)
+            self._packet_profile_calls = [0] * len(_PACKET_PROFILE_LABELS)
+            profile_durations = self._packet_profile_durations
+            profile_calls = self._packet_profile_calls
 
         for packet_data, packet_length in self._fetch_packets():
 
@@ -304,10 +354,8 @@ class BaseReader:
                 stage_started = time.perf_counter()
             index_ess = self.locate_ess_cookie(packet_data)
             if profile_packet_steps:
-                self.profiler.record(
-                    'Reader packet loop / locate ESS cookie',
-                    time.perf_counter() - stage_started
-                )
+                profile_durations[_PROFILE_COOKIE] += time.perf_counter() - stage_started
+                profile_calls[_PROFILE_COOKIE] += 1
             if index_ess == -1:
                 self._counter_non_ess_packets += 1
                 continue
@@ -319,13 +367,11 @@ class BaseReader:
             # ------------------------------------------------------------------
             # 2. Cookie position check + ICMP gate
             # ------------------------------------------------------------------
-            data_start_idx  = self._ess_header_size + (index_ess - 2)
-            icmp_byte_extra = 28
             icmp_flag       = False
 
-            if data_start_idx != self._full_header_size:
+            if index_ess != expected_ess_cookie_index:
                 out_of_position_counter += 1
-                if data_start_idx == self._full_header_size + icmp_byte_extra:
+                if index_ess == icmp_ess_cookie_index:
                     icmp_counter += 1
                     icmp_flag = True
                 else:
@@ -339,7 +385,6 @@ class BaseReader:
             # ------------------------------------------------------------------
             if profile_packet_steps:
                 stage_started = time.perf_counter()
-                substage_started = stage_started
             (
                 fw_version,
                 instr_id,
@@ -349,33 +394,29 @@ class BaseReader:
                 data_start_idx,
             ) = self.extract_common_ess_header(packet_data, index_ess)
             if profile_packet_steps:
-                self.profiler.record(
-                    'Reader / Packet loop / parse ESS header and route instrument / decode common header',
-                    time.perf_counter() - substage_started
-                )
                 substage_started = time.perf_counter()
 
             # Accumulate telemetry parameters dynamically on every valid packet step during decoding
             self._fw_versions_raw.append(fw_version)
             if profile_packet_steps:
-                self.profiler.record(
-                    'Reader / Packet loop / parse ESS header and route instrument / collect firmware version',
-                    time.perf_counter() - substage_started
-                )
+                profile_durations[_PROFILE_FIRMWARE] += time.perf_counter() - substage_started
+                profile_calls[_PROFILE_FIRMWARE] += 1
                 substage_started = time.perf_counter()
             # For kafka this is just a simple pass - nothing happens
             self._process_network_layer(packet_data, index_ess, self._ip_tuples_raw)
             if profile_packet_steps:
-                self.profiler.record(
-                    'Reader / Packet loop / parse ESS header and route instrument / collect IP metadata',
-                    time.perf_counter() - substage_started
-                )
+                profile_durations[_PROFILE_IP_METADATA] += time.perf_counter() - substage_started
+                profile_calls[_PROFILE_IP_METADATA] += 1
                 substage_started = time.perf_counter()
 
             # ------------------------------------------------------------------
             # 4. Instrument registry lookup
             # ------------------------------------------------------------------
             single_readout_size, hw = get_readout_spec(instr_id)
+            if profile_packet_steps:
+                profile_durations[_PROFILE_REGISTRY_LOOKUP] += time.perf_counter() - substage_started
+                profile_calls[_PROFILE_REGISTRY_LOOKUP] += 1
+                substage_started = time.perf_counter()
 
             # Track known vs unknown IDs for post-read check_valid_data_stream.
             if hw is not None:
@@ -383,14 +424,10 @@ class BaseReader:
             else:
                 self.unknown_instr_ids.add(instr_id)
             if profile_packet_steps:
-                self.profiler.record(
-                    'Reader / Packet loop / parse ESS header and route instrument / lookup and track instrument',
-                    time.perf_counter() - substage_started
-                )
-                self.profiler.record(
-                    'Reader / Packet loop / parse ESS header and route instrument (overall)',
-                    time.perf_counter() - stage_started
-                )
+                profile_durations[_PROFILE_INSTRUMENT_ID] += time.perf_counter() - substage_started
+                profile_calls[_PROFILE_INSTRUMENT_ID] += 1
+                profile_durations[_PROFILE_PARSE_OVERALL] += time.perf_counter() - stage_started
+                profile_calls[_PROFILE_PARSE_OVERALL] += 1
 
             # ------------------------------------------------------------------
             # 6. Empty-packet gate — heartbeat only
@@ -539,10 +576,8 @@ class BaseReader:
                 dest_block     = dest_block,
             )
             if profile_packet_steps:
-                self.profiler.record(
-                    'Reader packet loop / decode readouts',
-                    time.perf_counter() - stage_started
-                )
+                profile_durations[_PROFILE_READOUT_DECODE] += time.perf_counter() - stage_started
+                profile_calls[_PROFILE_READOUT_DECODE] += 1
 
             # ------------------------------------------------------------------
             # 13. Advance the container write pointer
@@ -679,6 +714,12 @@ class BaseReader:
             firmware version, instrument ID, ESS payload length, pulse time,
             previous pulse time, and the payload start byte index.
         """
+        profile_durations = self._packet_profile_durations
+        profile_calls = self._packet_profile_calls
+        profile_header_steps = profile_durations is not None
+        if profile_header_steps:
+            stage_started = time.perf_counter()
+
         # Preserve int.from_bytes' behavior for offset-zero cookies and short tails.
         header_offset = index_ess - 1
         header_data = packet_data
@@ -698,6 +739,10 @@ class BaseReader:
             prev_hi_sec,
             prev_lo_ticks,
         ) = _ESS_COMMON_HEADER.unpack_from(header_data, header_offset)
+        if profile_header_steps:
+            profile_durations[_PROFILE_HEADER_UNPACK] += time.perf_counter() - stage_started
+            profile_calls[_PROFILE_HEADER_UNPACK] += 1
+            stage_started = time.perf_counter()
  
         # Always overwrite 
         if fw_version == 0:
@@ -718,9 +763,10 @@ class BaseReader:
         prev_hi      = prev_hi_sec * 1_000_000_000
  
         # LOW words are in clock ticks -> multiply by float scalar and round to integer immediately
-        pulse_lo       = round(pulse_lo_ticks * self.ns_per_clock_tick)
+        ns_per_clock_tick = self.ns_per_clock_tick
+        pulse_lo       = round(pulse_lo_ticks * ns_per_clock_tick)
  
-        prev_lo        = round(prev_lo_ticks * self.ns_per_clock_tick)
+        prev_lo        = round(prev_lo_ticks * ns_per_clock_tick)
  
         # Combine components cleanly using pure integer addition
         pulse_time      = pulse_hi + pulse_lo
@@ -729,7 +775,7 @@ class BaseReader:
         # ---- data payload start index ---------------------------------------
         data_start_idx = self._ess_header_size + (index_ess - 2)
  
-        return (
+        decoded_header = (
             fw_version,
             instr_id,
             ess_length,
@@ -737,6 +783,10 @@ class BaseReader:
             prev_pulse_time,
             data_start_idx,
         )
+        if profile_header_steps:
+            profile_durations[_PROFILE_TIMESTAMP_CALCULATION] += time.perf_counter() - stage_started
+            profile_calls[_PROFILE_TIMESTAMP_CALCULATION] += 1
+        return decoded_header
  
     def _check_time_src(self, time_source_byte: int) -> None:
         """

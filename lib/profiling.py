@@ -17,10 +17,10 @@ class PhaseProfiler:
         finally:
             self.record(label, perf_counter() - started)
 
-    def record(self, label: str, duration: float) -> None:
+    def record(self, label: str, duration: float, calls: int = 1) -> None:
         total = self._totals[label]
         total[0] += duration
-        total[1] += 1
+        total[1] += calls
 
     def report(self) -> None:
         if not self._totals:
